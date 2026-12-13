@@ -147,6 +147,7 @@ export class MachineSessionService implements SessionService {
       return value ? this.remember(value) : null;
     } catch (error) {
       if (error instanceof ToolingError) throw error;
+      if (error instanceof CredentialStoreError && error.reason === 'LOCKED') throw new ToolingError('KEYRING_LOCKED', error.message, { reason: 'LOCKED' });
       throw storeFailure(error, 'The machine session could not be read. Check that the credential store is available.');
     }
   }

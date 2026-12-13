@@ -49,7 +49,7 @@ test('auth-status, login, refresh and logout preserve shared reasons before open
     const tooling = createDevTools({ host, store, env: {}, fetch: async () => assert.fail('backend must not be contacted') });
     for (const action of ['auth-status', 'login', 'refresh-token', 'logout']) {
       const result = await tooling.dispatch({ action, backend });
-      assert.equal(result.status, 'failure'); assert.equal(result.error.code, 'STORE_ERROR'); assert.equal(result.error.reason, reason);
+      assert.equal(result.status, 'failure'); assert.equal(result.error.code, reason === 'LOCKED' ? 'KEYRING_LOCKED' : 'STORE_ERROR'); assert.equal(result.error.reason, reason);
       assert.equal(result.summary, result.error.message);
       assert.doesNotMatch(JSON.stringify(result), /private-helper-output|private-session-bus|private-credential/);
     }

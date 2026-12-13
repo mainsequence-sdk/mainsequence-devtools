@@ -187,8 +187,32 @@ function createMacOsKeychain(run: ProgramRunner): CredentialStore {
   };
 }
 
+// SearchItems returns object paths, never passwords. Only diagnose the account being
+// read. An unrelated locked collection is normal, as are duplicate unlocked items.
+function lockedKeyring(run: ProgramRunner, service: string, account: string): CredentialStoreError | null {
+  try {
+    const result = run('/usr/bin/busctl', [
+      '--user', '--json=short', 'call', 'org.freedesktop.secrets', '/org/freedesktop/secrets',
+      'org.freedesktop.Secret.Service', 'SearchItems', 'a{ss}', '2', 'service', service, 'username', account
+    ], { encoding: 'utf8', timeout: 1000, windowsHide: true });
+    if (result.error || result.status !== 0) return null;
+    const { type, data } = JSON.parse(result.stdout);
+    if (type !== 'aoao' || !Array.isArray(data) || data.length !== 2) return null;
+    const [available, locked] = data;
+    if (!Array.isArray(available) || available.length || !Array.isArray(locked) || !locked.length ||
+        !locked.every(item => typeof item === 'string' && item.startsWith('/'))) return null;
+    const login = locked.every(item => item.startsWith('/org/freedesktop/secrets/collection/login/'));
+    return new CredentialStoreError(login
+      ? 'The Linux Login keyring is locked. Open Passwords and Keys, select Login and choose Unlock. If no prompt appears, save your work, sign out of Linux and log back in with your password. Then retry the connection.'
+      : 'The Linux keyring holding your MainSequence session is locked. Unlock it in your desktop password manager, then retry the connection.', 'LOCKED');
+  } catch {
+    // Older busctl versions and other Secret Service implementations still support lookup.
+    return null;
+  }
+}
+
 /** Secret Service through `secret-tool`, the program the desktop's libsecret ships. */
-function createSecretService(run: ProgramRunner, program: string): CredentialStore {
+function createSecretService(run: ProgramRunner, program: string, canInspect: boolean): CredentialStore {
   function call(args: string[], input?: string): ProgramResult {
     const result = runProgram(run, program, args, input);
     // `secret-tool` exits 1 both for "no such item" and for an unreachable service. Only the
@@ -211,6 +235,9 @@ function createSecretService(run: ProgramRunner, program: string): CredentialSto
   return {
     name: 'Secret Service',
     read(service, account) {
+      // Avoid waiting on an invisible desktop unlock dialog. Retry always checks again.
+      const locked = canInspect && lockedKeyring(run, service, account);
+      if (locked) throw locked;
       // The exact item the tools write, and then any item another program stored for the entry.
       for (const extra of [['application', SECRET_SERVICE_APPLICATION], []]) {
         const result = call(['lookup', 'service', service, 'username', account, ...extra]);
@@ -424,7 +451,7 @@ export function openCredentialStore(options: {
     for (const directory of (env.PATH || '').split(':')) {
       if (!directory) continue;
       const candidate = path.posix.join(directory, 'secret-tool');
-      if (isExecutable(candidate)) return createSecretService(run, candidate);
+      if (isExecutable(candidate)) return createSecretService(run, candidate, isExecutable('/usr/bin/busctl'));
     }
   }
   if (platform === 'win32') {
