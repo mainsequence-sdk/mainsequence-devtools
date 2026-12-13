@@ -246,3 +246,45 @@ test('Linux: a Secret Service that cannot be reached is an error, not a missing 
     error => error instanceof CredentialStoreError && !(error instanceof ForeignEntryError)
   );
 });
+
+test('Linux: a locked session stops before secret lookup or browser login and retry checks again', async () => {
+  const { MachineSessionService } = require('../dist/shared/session.js');
+  const item = '/org/freedesktop/secrets/collection/login/123';
+  let locked = true, lookups = 0, probes = 0;
+  const store = openCredentialStore({ platform: 'linux', env: { PATH: '/usr/bin' }, isExecutable: () => true,
+    run(program, args, options) {
+      if (program === '/usr/bin/busctl') {
+        probes++;
+        assert.deepEqual(args.slice(-7), ['SearchItems', 'a{ss}', '2', 'service', SESSION_SERVICE, 'username', sessionAccount(BACKEND)]);
+        assert.ok(options.timeout <= 1000);
+        return { status: 0, stdout: JSON.stringify({ type: 'aoao', data: locked ? [[], [item]] : [[item], []] }), stderr: 'private' };
+      }
+      lookups++;
+      return { status: 0, stdout: JSON.stringify({ version: 1, username: 'test', access: 'token', refresh: 'refresh' }), stderr: '' };
+    } });
+  const session = new MachineSessionService({}, { store, env: {} });
+  for (const action of ['status', 'login']) {
+    await assert.rejects(session[action](BACKEND), error => {
+      assert.equal(error.code, 'KEYRING_LOCKED');
+      assert.match(error.message, /Login keyring is locked.*no prompt/);
+      assert.doesNotMatch(error.message, /123|private|org.freedesktop/);
+      return true;
+    });
+  }
+  assert.equal(lookups, 0);
+  locked = false;
+  assert.equal((await session.status(BACKEND)).authenticated, true);
+  assert.equal(probes, 3);
+  assert.equal(lookups, 1);
+});
+
+test('Linux: unavailable metadata, no matching entry or an unlocked duplicate still uses secret-tool', () => {
+  for (const stdout of ['invalid', '{"type":"aoao","data":[[],[]]}', '{"type":"aoao","data":[["/available"],["/locked"]]}', null]) {
+    const store = openCredentialStore({ platform: 'linux', env: { PATH: '/usr/bin' }, isExecutable: () => true,
+      run(program) {
+        if (program === '/usr/bin/busctl') return { status: stdout ? 0 : null, stdout, error: stdout ? undefined : new Error('timeout') };
+        return { status: 0, stdout: 'existing', stderr: '' };
+      } });
+    assert.equal(store.read(SESSION_SERVICE, sessionAccount(BACKEND)), 'existing');
+  }
+});

@@ -4,7 +4,7 @@ import * as crypto from 'crypto';
 import { describeSeconds, failureReason, readMcpResponse } from './mcpTransport';
 import * as http from 'http';
 import { normalizeBackendUrl } from './config';
-import { clearSession, CredentialStore, ForeignEntryError, MachineSession, openCredentialStore, readSession, saveSession } from './machineSession';
+import { clearSession, CredentialStore, ForeignEntryError, LockedKeyringError, MachineSession, openCredentialStore, readSession, saveSession } from './machineSession';
 import { HostServices, SessionService, SessionStatus, SessionPersistence, ToolingError } from './models';
 import { validateExpectedAccount } from './accountScope';
 import type { SessionLock } from './sharedTransport';
@@ -115,6 +115,7 @@ export class MachineSessionService implements SessionService {
       const value = this.options.persistence ? await this.options.persistence.read(backend) : readSession(this.requireStore(), backend);
       return value ? this.remember(value) : null;
     } catch (error) {
+      if (error instanceof LockedKeyringError) throw new ToolingError('KEYRING_LOCKED', error.message);
       if (error instanceof ToolingError) throw error;
       throw new ToolingError('STORE_ERROR', error instanceof ForeignEntryError
         ? 'The saved entry belongs to an older tool. Sign in to replace it.'
@@ -382,7 +383,12 @@ export class MachineSessionService implements SessionService {
     if (!this.options.persistence) this.requireStore();
     // Probe before opening the browser. An old marked entry can be replaced by explicit login.
     try { await this.saved(backend); }
-    catch (error) { if (!(error instanceof ForeignEntryError) && !(error instanceof ToolingError && error.code === 'STORE_ERROR' && error.message.includes('older tool'))) throw new ToolingError('STORE_ERROR', 'The credential store is unavailable. Unlock it before signing in.'); }
+    catch (error) {
+      if (error instanceof ToolingError && error.code === 'KEYRING_LOCKED') throw error;
+      if (!(error instanceof ForeignEntryError) && !(error instanceof ToolingError && error.code === 'STORE_ERROR' && error.message.includes('older tool'))) {
+        throw new ToolingError('STORE_ERROR', 'The credential store is unavailable. Unlock it before signing in.');
+      }
+    }
     this.options.signal?.throwIfAborted();
     const state = crypto.randomBytes(32).toString('base64url');
     const verifier = crypto.randomBytes(64).toString('base64url');
