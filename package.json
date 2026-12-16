@@ -1,6 +1,6 @@
 {
   "name": "@dev-mainsequence/devtools",
-  "version": "0.3.24",
+  "version": "0.3.25",
   "description": "Shared MainSequence developer actions, project operations, MCP client and command runner",
   "license": "MIT",
   "engines": {
@@ -12,13 +12,15 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
-    }
+    },
+    "./runtime/mainsequence-node.sh": "./runtime/mainsequence-node.sh"
   },
   "bin": {
     "ms-devtools": "./dist/runner.js"
   },
   "files": [
     "dist",
+    "runtime",
     "README.md",
     "LICENSE",
     "NOTICE"
