@@ -52,7 +52,7 @@ async function main() {
     const pythonEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/MAIN.?SEQUENCE|MAIN_SEQUENCE|PYTHONPATH|PYTHONHOME/i.test(key)));
     pythonEnv.HOME = temporary; pythonEnv.APPDATA = temporary; pythonEnv.PYTHONDONTWRITEBYTECODE = '1';
     for (const backend of ['https://api.main-sequence.app', 'https://Example.test:443/backend/path']) {
-      common.saveSession(store, backend, { username: 'José', access: 'fixture-common-access', refresh: 'fixture-common-refresh' });
+      common.saveSession(store, backend, { username: 'Zoë', access: 'fixture-common-access', refresh: 'fixture-common-refresh' });
       assert.equal(module.sessionEntry(backend).account, common.sessionAccount(backend));
       assert.equal(module.readSession({ backend, store }).access, 'fixture-common-access');
       const python = spawnSync(pythonBinary, ['-c', pythonProgram, path.resolve(pythonSdk), backend], {

@@ -28,7 +28,7 @@ result shape (remote content blocks plus a JSON block carrying summary, effects,
 and structuredContent), the refresh loop over `mcp-list` and `mcp-tools` that keeps a
 connection's earlier tools when its catalog cannot be read, and the directory where
 shared MainSequence state lives. The Codex copy was written to match the Claude copy
-by hand; the fixture `ms_crm_contacts_list_183f8138` proves they agree today and
+by hand; the fixture `ms_crm_contacts_list_2b6ebf10` proves they agree today and
 nothing keeps them agreeing tomorrow. The version drift (0.3.1 against 0.3.11) is
 already visible: `claudeMcpNames.ts` exists only because devtools 0.3.1 did not store
 connection labels.
@@ -65,9 +65,9 @@ Additive to the existing `createDevTools()` surface; nothing existing changes sh
   name as `mcp__mainsequence__<name>` and model-facing function names are limited to 64
   characters (19 + 3 + 32 + 1 + 8 = 63). For a remote name of at most 32 characters,
   which includes all 70 CRM tools today (the longest is 31), the result is identical to
-  the name Claude registers now. `ms_crm_contacts_list_183f8138` for backend
-  `http://127.0.0.1:8000`, environment `18595d12-f92a-4960-84cd-0c6798a1ad25`, release
-  `2de75e21-bfe1-4b77-b668-6916488ed317` is a frozen test vector in this repository.
+  the name Claude registers now. `ms_crm_contacts_list_2b6ebf10` for backend
+  `http://127.0.0.1:8000`, environment `e51a594a-bed8-4168-91f7-bf8e1bce4b6c`, release
+  `9ce23694-150a-4310-a059-92381db187ee` (made-up IDs) is a frozen test vector in this repository.
 - `projectToolDefinition(connection, tool)`: `{ name, title, description, inputSchema, annotations }`
   with description `MainSequence <connection name> [<environment name>]: <remote description or name>`,
   an `inputSchema` that is an object schema (`type: 'object'` added when the server
@@ -192,10 +192,10 @@ redesigning it. Concretely:
   `verify:claude*` scripts and `claude-mcp.test.cjs` kept green, and a live acceptance
   against the CRM recorded in its docs, as for every Claude release.
 
-Known limit, unchanged by this decision: the name hashes the backend string. Today
-Claude is bound to `http://127.0.0.1:8000` and Codex to `http://local-backend:8000`
-for the same development backend, so the same CRM tool has two names across hosts on
-this workstation until one string is used for both. Normalising aliases would change
+Known limit, unchanged by this decision: the name hashes the backend string. When one
+host is bound to `http://127.0.0.1:8000` and another to `http://dev-backend.test:8000`
+for the same development backend, the same CRM tool has two names across hosts on
+that machine until one string is used for both. Normalising aliases would change
 the Keychain account that holds the session, so this ADR does not do it; it documents
 the recommendation to configure one backend string per machine.
 

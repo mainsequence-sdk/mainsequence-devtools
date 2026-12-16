@@ -35,9 +35,9 @@ const healthy = (tools = [metrics], rows = [row]) => request => request.action =
   : failure(request.action, 'INVALID_REQUEST', 'unexpected ' + request.action);
 
 test('tool names are the ones Claude Desktop registers, so one remote tool has one name in both hosts', () => {
-  // Frozen vector: the name Claude registered for the CRM contacts list on the reference workstation.
-  assert.equal(projectToolName('http://127.0.0.1:8000', '18595d12-f92a-4960-84cd-0c6798a1ad25', '2de75e21-bfe1-4b77-b668-6916488ed317', 'crm_contacts_list'), 'ms_crm_contacts_list_183f8138');
-  assert.notEqual(projectToolName('http://local-backend:8000', '18595d12-f92a-4960-84cd-0c6798a1ad25', '2de75e21-bfe1-4b77-b668-6916488ed317', 'crm_contacts_list'), 'ms_crm_contacts_list_183f8138', 'the backend string is part of the identity');
+  // Frozen vector, with made-up IDs: the FNV-1a name must never change, or saved tool names break.
+  assert.equal(projectToolName('http://127.0.0.1:8000', 'e51a594a-bed8-4168-91f7-bf8e1bce4b6c', '9ce23694-150a-4310-a059-92381db187ee', 'crm_contacts_list'), 'ms_crm_contacts_list_2b6ebf10');
+  assert.notEqual(projectToolName('http://dev-backend.test:8000', 'e51a594a-bed8-4168-91f7-bf8e1bce4b6c', '9ce23694-150a-4310-a059-92381db187ee', 'crm_contacts_list'), 'ms_crm_contacts_list_2b6ebf10', 'the backend string is part of the identity');
   // Codex qualifies the name as mcp__mainsequence__<name> under 64 characters: 19 + 44.
   const long = projectToolName(backend, environmentUid, releaseUid, 'crm.prospecting/profiles-create-with-a-very-long-name');
   assert.match(long, /^ms_crm_prospecting_profiles-create-_[0-9a-f]{1,8}$/); assert.ok(long.length <= 44);

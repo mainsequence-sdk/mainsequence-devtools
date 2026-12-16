@@ -21,7 +21,7 @@ test('standalone browser login uses the existing PKCE contract, verifies persist
   }), env: {}, store });
   const login = await tooling.dispatch({ action: 'login', backend });
   assert.equal(login.status, 'success');
-  assert.equal(login.data.username, 'José');
+  assert.equal(login.data.username, 'Zoë');
   const exchange = calls.find(call => call.path === '/auth/cli/token/');
   assert.equal(crypto.createHash('sha256').update(exchange.body.code_verifier).digest('base64url'), authorization.searchParams.get('code_challenge'));
   const record = store.records.get(SESSION_SERVICE + '\n' + sessionAccount(backend));
@@ -139,7 +139,7 @@ test('login obtains a missing username from the existing profile endpoint', asyn
     return response;
   };
   const result = await createDevTools({ host: browserHost(), env: {}, store, fetch: fetchImpl }).dispatch({ action: 'login', backend });
-  assert.equal(result.status, 'success'); assert.equal(result.data.username, 'José'); assert.equal(readSession(store, backend).username, 'José');
+  assert.equal(result.status, 'success'); assert.equal(result.data.username, 'Zoë'); assert.equal(readSession(store, backend).username, 'Zoë');
 });
 
 const jwtPart = value => Buffer.from(JSON.stringify(value)).toString('base64url');
