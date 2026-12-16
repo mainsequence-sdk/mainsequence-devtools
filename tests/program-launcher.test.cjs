@@ -204,7 +204,8 @@ if (!devtools.runProgramRole()) (async () => {
   const answer = JSON.parse(result.stdout);
   assert.deepEqual({ ...answer, worker: undefined, self: undefined }, { name: 'entry', program: true, info: { name: NAME, version: VERSION }, root, worker: undefined, self: undefined });
   assert.notEqual(answer.worker, answer.self, 'the HTTP worker is its own process');
-  const command = spawnSync('ps', ['-o', 'comm=', '-p', String(answer.worker)], { encoding: 'utf8' }).stdout.trim();
-  assert.equal(path.basename(command), NAME, 'the program started the worker as itself');
+  // Its command line, not its name: Linux names a Node.js process after its main thread.
+  const command = spawnSync('ps', ['-ww', '-o', 'args=', '-p', String(answer.worker)], { encoding: 'utf8' }).stdout.trim();
+  assert.equal(command, `${fs.realpathSync(installedProgram(dir))} --shared-http-worker ${socketDir}`, 'the program started the worker as itself');
   try { process.kill(answer.worker, 'SIGTERM'); } catch { /* already idle */ }
 });
