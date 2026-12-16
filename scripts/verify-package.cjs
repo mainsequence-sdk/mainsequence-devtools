@@ -21,6 +21,13 @@ async function main() {
       if (await exists(path.join(packageDir, removed))) throw new Error('Shared package contains a host integration file: ' + removed);
     }
     if (pkg.bin['ms-devtools'] !== './dist/runner.js') throw new Error('The npm artifact must expose the ms-devtools runner.');
+    // Host plugins run their entry points through this launcher, on Node.js 22+ or their program.
+    const launcher = path.join(packageDir, 'runtime', 'mainsequence-run.sh');
+    const prepared = spawnSync('/bin/sh', [launcher, '--prepare', 'entry.js'], { cwd: temporary, env: { PATH: '/usr/bin:/bin', HOME: temporary, MAINSEQUENCE_NODE: process.execPath }, encoding: 'utf8' });
+    if (prepared.status !== 0 || prepared.stdout !== `node ${process.execPath}\n`) throw new Error('The packaged launcher must run: ' + prepared.stderr);
+    // The plugins' releases build their programs with the packaged build.
+    const build = require(path.join(packageDir, 'program', 'build.cjs'));
+    if (typeof build.buildProgram !== 'function' || build.PLATFORMS.length !== 4) throw new Error('The packaged program build must load.');
     await fs.writeFile(path.join(temporary, 'consumer.mjs'), `
 import assert from 'node:assert/strict';
 import { createDevTools, createNodeHost, createProjectOperations, updateDevcontainerJsonc, parseArguments, tokenizeCommand, HELP } from '@dev-mainsequence/devtools';

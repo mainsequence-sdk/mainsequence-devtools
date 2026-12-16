@@ -1,3 +1,4 @@
+import { isProgram } from './program';
 import * as fs from 'fs';
 import * as path from 'path';
 import { ProjectType as CodeRepositoryType } from './models';
@@ -52,7 +53,9 @@ export function resolveCodeRepositoryCli(codeRepositoryRoot: string, codeReposit
     packageName: '@dev-mainsequence/command-center-sdk',
     // The installed entry point has a Node shebang on POSIX. Windows needs the
     // system Node executable because .mjs files are not directly executable.
-    executable: process.execPath,
+    // Inside a MainSequence program process.execPath is the program: the repository's
+    // own Node.js (which installed this CLI) runs it.
+    executable: isProgram() ? 'node' : process.execPath,
     prefixArgs: [entrypoint],
     available: isFile(entrypoint),
     bootstrapAction: 'installDependencies',
