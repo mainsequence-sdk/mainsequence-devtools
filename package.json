@@ -13,7 +13,8 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
-    "./runtime/mainsequence-node.sh": "./runtime/mainsequence-node.sh"
+    "./runtime/mainsequence-run.sh": "./runtime/mainsequence-run.sh",
+    "./program/build.cjs": "./program/build.cjs"
   },
   "bin": {
     "ms-devtools": "./dist/runner.js"
@@ -21,6 +22,7 @@
   "files": [
     "dist",
     "runtime",
+    "program",
     "README.md",
     "LICENSE",
     "NOTICE"
@@ -36,6 +38,8 @@
   },
   "devDependencies": {
     "@types/node": "18.19.130",
+    "esbuild": "0.28.2",
+    "postject": "1.0.0-alpha.6",
     "typescript": "5.9.3"
   },
   "repository": {

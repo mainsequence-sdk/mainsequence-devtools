@@ -16,9 +16,9 @@ their own repositories and use only this package's public API.
 | **Claude Desktop** (Code) | The MainSequence pane (Home, Code, Projects, Agents, Tools), agent conversations with `/ms @agent`, project MCP tools, deployments | From a chat: in a Code session send `Install the MainSequence plugin: run "$CLAUDE_CODE_EXECPATH" plugin install mainsequence --marketplace mainsequence-sdk/mainsequence-claude-desktop`. Or **Customize → Plugins → Add marketplace → Add from repository**, enter `https://github.com/mainsequence-sdk/mainsequence-claude-desktop.git`, install **MainSequence** from `mainsequence-desktop` | [mainsequence-claude-desktop](https://github.com/mainsequence-sdk/mainsequence-claude-desktop) |
 | **Terminal or CI** | The `ms-devtools` command line | `npx -p @dev-mainsequence/devtools ms-devtools --help`, or `npm install -g @dev-mainsequence/devtools` | this repository |
 
-None of the plugins needs Node installed first: the Codex and Claude Desktop plugins use a
-Node 22 or newer already on the machine or download the official Node.js once (see
-[Node.js for host plugins](docs/node-runtime.md)), and the VS Code extension runs on VS
+None of the plugins needs Node installed first: the Codex and Claude Desktop plugins run on a
+Node.js 22 or newer already on the machine, or else download their own program once per
+version (see [Plugin programs](docs/plugin-programs.md)), and the VS Code extension runs on VS
 Code's own. The terminal command line needs Node 22 or newer. All of them share one
 sign-in per backend, kept in the operating
 system's credential store (the login Keychain on macOS, Secret Service through
@@ -302,8 +302,8 @@ blocks to Messages API blocks and spawns one worker per action.
   hosts with one process per chat use to share HTTP connections, reads and token renewal.
 - [Deployments and releases](docs/deployments.md): deployment runs, release history and
   stats, the active-run check, waiting for a run, and the polling rules hosts follow.
-- [Node.js for host plugins](docs/node-runtime.md): the launcher the plugins run their
-  entry points through, so nobody installs Node first.
+- [Plugin programs](docs/plugin-programs.md): the launcher the plugins run their entry points
+  through and the program each plugin release builds, so nobody installs Node first.
 
 Decisions are recorded in [ADR 0001](docs/adr/0001-shared-developer-tooling-and-codex.md)
 (shared tooling), [ADR 0002](docs/adr/0002-conversational-project-mcp-client.md) (the MCP

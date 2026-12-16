@@ -6,6 +6,7 @@ export type { CredentialStore } from './shared/machineSession';
 export type { ActionRequest, ActionResult, ActionCapability, ProjectContext, ProjectType, SessionStatus, SessionService, HostServices, ProcessSpec, ProcessResult, ErrorCode } from './shared/models';
 export { ToolingError } from './shared/models';
 export { createSharedTransport } from './shared/sharedTransport';
+export { isProgram, programInfo, runProgramRole, pluginRoot } from './shared/program';
 export type { SharedTransportStatus, SessionLock } from './shared/sharedTransport';
 
 export { createSessionService } from './shared/session';

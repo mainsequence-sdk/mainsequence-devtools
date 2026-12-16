@@ -40,6 +40,13 @@ function frames(socket: net.Socket, receive: (message: any) => void) {
   });
 }
 
+/** True inside a MainSequence program (Node.js and a plugin's code in one executable), where
+ * process.execPath is that program, not Node.js. Defined here because the worker's own sources are
+ * captured below and must not need another module. */
+export function isProgram(): boolean {
+  try { return (require('node:sea') as { isSea(): boolean }).isSea(); } catch { return false; }
+}
+
 /** All participating processes share one owner. No fallback creates a private pool. */
 export function createSharedTransport(options: { directory?: string } = {}) {
   if (process.platform === 'win32') throw new Error('Shared MainSequence transport currently requires Unix-domain sockets.');
@@ -47,7 +54,9 @@ export function createSharedTransport(options: { directory?: string } = {}) {
   const socketPath = path.join(directory, 'transport.sock');
   // Capture the worker and its two internal dependencies now. Codex can remove
   // this installation while a chat is alive; a later reconnect still works.
-  const modules = Object.fromEntries(['sharedTransport', 'mcpTransport', 'models'].map(name => [name, fs.readFileSync(path.join(__dirname, name + '.js'), 'utf8')]));
+  // A program holds the worker's code already and starts the worker as itself.
+  const program = isProgram();
+  const modules = program ? {} : Object.fromEntries(['sharedTransport', 'mcpTransport', 'models'].map(name => [name, fs.readFileSync(path.join(__dirname, name + '.js'), 'utf8')]));
   const workerSource = `const sources=${JSON.stringify(modules)},cache={};function load(name){if(cache[name])return cache[name].exports;const m={exports:{}};cache[name]=m;const r=id=>id.startsWith('./')?load(id.slice(2).replace(/\\.js$/,'')):require(id);r.main=name==='sharedTransport'?m:null;new Function('require','module','exports','__filename','__dirname',sources[name])(r,m,m.exports,'sharedTransport.js','.');return m.exports;}process.argv=['node','worker','--shared-http-worker',${JSON.stringify(directory)}];load('sharedTransport');`;
   let socket: net.Socket | undefined, connecting: Promise<net.Socket> | undefined, closed = false;
   const pending = new Map<string, { resolve(value: any): void; reject(error: Error): void }>();
@@ -66,8 +75,11 @@ export function createSharedTransport(options: { directory?: string } = {}) {
       try { next = await attempt(); } catch {
         // The worker takes an exclusive lock before listening; concurrent clients
         // may start contenders but only one can own the upstream connection pool.
-        const worker = spawn(process.execPath, ['-'], { cwd: os.homedir(), detached: true, stdio: ['pipe', 'ignore', 'ignore'], env: { PATH: process.env.PATH, HOME: os.homedir() } });
-        worker.stdin.on('error', () => {}); worker.stdin.end(workerSource);
+        const env = { PATH: process.env.PATH, HOME: os.homedir() };
+        const worker = program
+          ? spawn(process.execPath, ['--shared-http-worker', directory], { cwd: os.homedir(), detached: true, stdio: 'ignore', env })
+          : spawn(process.execPath, ['-'], { cwd: os.homedir(), detached: true, stdio: ['pipe', 'ignore', 'ignore'], env });
+        if (!program) { worker.stdin!.on('error', () => {}); worker.stdin!.end(workerSource); }
         worker.on('error', () => {}); worker.unref();
         for (let n = 0; n < 100 && !next; n++) {
           await new Promise(resolve => setTimeout(resolve, 30));
@@ -259,4 +271,6 @@ async function runWorker(directory: string) {
   let idleSince = Date.now();
   setInterval(() => { if (sockets.size || jobs.size) idleSince = Date.now(); else if (Date.now() - idleSince > 30_000) { cleanup(); process.exit(0); } }, 1000).unref();
 }
-if (require.main === module && process.argv[2] === '--shared-http-worker') void runWorker(process.argv[3]).catch(() => { process.exitCode = 1; });
+/** Runs the per-user HTTP worker in this process: how a program plays it (see program.ts). */
+export function runSharedTransportWorker(directory: string): void { void runWorker(directory).catch(() => { process.exitCode = 1; }); }
+if (require.main === module && process.argv[2] === '--shared-http-worker') runSharedTransportWorker(process.argv[3]);
