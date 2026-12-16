@@ -7,7 +7,7 @@ import type { AgentAsset } from './agentIcon';
 export { AgentAsset, stillAgentPng } from './agentIcon';
 
 /** Compatibility API. New hosts consume agents-list with includeIcons directly. */
-export function createAgentAssets(options: { host: HostServices; signal?: AbortSignal; env?: NodeJS.ProcessEnv; fetch?: typeof fetch; store?: CredentialStore | null; sessionLock?: SessionLock }) {
+export function createAgentAssets(options: { host: HostServices; signal?: AbortSignal; env?: NodeJS.ProcessEnv; fetch?: typeof fetch; store?: CredentialStore | null; sessionLock?: SessionLock; clientId?: string; clientSignInsPath?: string }) {
   const session = createSessionService(options.host, options);
   const client = new AgentClient(session, { signal: options.signal });
   return { async read(input: { backend: string; expectedAccount: string; environmentUid: string; agentUids: string[] }): Promise<Record<string, AgentAsset>> {
