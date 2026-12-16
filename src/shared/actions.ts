@@ -15,6 +15,7 @@ const UUID = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
 /** Names when the saved login ends, or ended, so a person reading the summary knows to sign in. */
 function authSummary(status: SessionStatus): string {
   const at = status.sessionEndsAt ? status.sessionEndsAt.slice(0, 16).replace('T', ' ') + ' UTC' : '';
+  if (status.clientSignInRequired) return 'This tool has not signed in yet. Sign in once from it; the tools already signed in stay signed in.';
   if (status.authenticated) return at ? `The selected session is usable until ${at}.` : 'The selected session is usable.';
   return at && Date.parse(status.sessionEndsAt!) <= Date.now() ? `The saved session ended on ${at}. Sign in again.` : 'No usable session is selected.';
 }

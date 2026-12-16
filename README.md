@@ -19,7 +19,9 @@ their own repositories and use only this package's public API.
 All of them need Node 22 or newer and share one sign-in per backend, kept in the operating
 system's credential store (the login Keychain on macOS, Secret Service through
 `secret-tool` on Linux). The `mainsequence` (Python) and `command-center-sdk` (Node)
-command lines read the same record, so signing in anywhere signs in everywhere. Windows
+command lines read the same record, so signing in anywhere signs in everywhere; the VS Code
+extension and the Codex and Claude Desktop plugins first sign in once themselves (see
+[Sign in](#sign-in)). Windows
 has no persistent store in this package: the VS Code extension keeps its own session
 there, and the Codex and Claude Desktop plugins are not supported on Windows yet. Each
 host's README explains its own setup; the Command Center's **Settings → Account →
@@ -44,7 +46,9 @@ account creation is part of that hosted flow. Login and `auth-status` work befor
 SDK is installed. The runner checks the store before opening a browser and reads back the
 saved pair before reporting success. The saved record is the SDKs' existing
 `MainSequenceCLI.auth` service, backend-scoped account and version-1 JSON format; there
-is no separate credential record and no token file. `refresh-token` renews the saved
+is no separate credential record and no token file. A sign-in replaces the saved session
+and signs out the one it replaces; running tools reread the saved session and continue with
+the new one. `refresh-token` renews the saved
 machine session; it does not replace a token exported into another shell. `logout`
 removes this backend's local record and separately reports whether remote revocation
 completed.
@@ -57,6 +61,19 @@ session for … ended on … UTC. Sign in again." A 401 means the backend no lon
 the login (expired, revoked, or another backend's): devtools renews once and otherwise asks
 for a new sign-in. A 403 is a permission the account lacks: it is reported as `FORBIDDEN`,
 with no renewal, no retry and no sign-in prompt.
+
+Each tool signs in under its own OAuth client id, so the platform can tell which tools a
+person has connected: `mainsequence-vscode-extension`, `mainsequence-codex-plugin` and
+`mainsequence-claude-desktop-plugin`. The command lines, and any host that names none, send
+`mainsequence-cli`. A host passes its id as `clientId` to `createDevTools`,
+`createSessionService`, `createDeployments` or `createAgentAssets`. A tool with its own id
+signs in once with the saved session of each backend and person. Until it has,
+`auth-status` reports it signed out with `clientSignInRequired: true` and its requests
+answer `NOT_AUTHENTICATED`, while the tools already signed in keep working. After that one
+sign-in it uses the shared session like every other tool, through renewals and sign-ins
+elsewhere; a sign-in by another person makes each tool sign in once again. These sign-ins
+are remembered in `client-sign-ins.json` in the shared state directory, which holds the
+backend, the username and the client ids, and no secret.
 
 A deliberately supplied `MAINSEQUENCE_ACCESS_TOKEN` with its matching
 `MAINSEQUENCE_ENDPOINT` is a process or CI identity. A rejected process identity never

@@ -38,6 +38,9 @@ export type SessionStatus = {
   /** When the saved login ends: its refresh token's expiry. From then on the session is signed out. */
   sessionEndsAt?: string;
   checked?: boolean;
+  /** A session is saved, but this tool has its own client id and has not signed in with it yet.
+   * It is reported signed out until it signs in once; the other tools stay signed in. */
+  clientSignInRequired?: boolean;
 };
 export type ActionCapability = { action: ProjectAction; state: 'available' | 'unavailable' | 'unsupported'; reason?: string };
 export type ProjectContext = {

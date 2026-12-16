@@ -8,6 +8,7 @@ import { clearSession, CredentialStore, ForeignEntryError, MachineSession, openC
 import { HostServices, SessionService, SessionStatus, SessionPersistence, ToolingError } from './models';
 import { validateExpectedAccount } from './accountScope';
 import type { SessionLock } from './sharedTransport';
+import { clientSignInsPath, DEFAULT_CLIENT_ID, recordClientSignIn, signedInClients, validClientId } from './clientSignIns';
 
 class AccountChangedError extends ToolingError {
   constructor() { super('AUTH_REJECTED', 'The MainSequence account or session changed. Refresh the current view before continuing.'); }
@@ -56,6 +57,10 @@ function refusedCredentials(source: 'machine' | 'environment', backend: string, 
     `The backend refused the saved session for ${backend}` + (when ? `: it expired${when}.` : ': it was revoked or belongs to another backend.') +
     ' Sign in again.');
 }
+/** Said to a host with its own client id until it signs in once with the saved session. */
+function clientSignInRequired(backend: string): ToolingError {
+  return new ToolingError('NOT_AUTHENTICATED', `This tool has not signed in to ${backend} yet. Sign in once from it; the MainSequence tools already signed in on this machine stay signed in.`);
+}
 function tokenPair(data: any, previous?: MachineSession): MachineSession {
   const access = data?.access || data?.access_token || data?.token || data?.jwt;
   const refresh = data?.refresh || data?.refresh_token || previous?.refresh;
@@ -73,7 +78,15 @@ export class MachineSessionService implements SessionService {
   private readonly renewals = new Map<string, Promise<MachineSession>>();
   private readonly secrets = new Set<string>();
   private readonly verifiedAccounts = new Map<string, string>();
+  /** [backend, username] pairs this process signed in with under its own client id. */
+  private readonly signedInHere = new Set<string>();
   constructor(private readonly host: HostServices, private readonly options: {
+    /** The host tool's OAuth client id, sent at sign-in so the platform can tell the tools apart.
+     * Default `mainsequence-cli`. A host with its own id signs in once with the shared session of
+     * each backend and person before it uses it (ADR 0001). */
+    clientId?: string;
+    /** Where those sign-ins are remembered; default `client-sign-ins.json` in the shared state directory. */
+    clientSignInsPath?: string;
     store?: CredentialStore | null;
     persistence?: SessionPersistence;
     env?: NodeJS.ProcessEnv;
@@ -106,6 +119,17 @@ export class MachineSessionService implements SessionService {
     if (session.refresh) this.secrets.add(session.refresh);
     return session;
   }
+  private client(): string {
+    const id = this.options.clientId ?? DEFAULT_CLIENT_ID;
+    if (!validClientId(id)) throw new ToolingError('INVALID_REQUEST', 'The client id must be 3 to 64 lowercase letters, digits or hyphens, starting with a letter.');
+    return id;
+  }
+  /** True for a host with its own client id that has not signed in with this backend's saved session and person. */
+  private async clientPending(backend: string, session: MachineSession): Promise<boolean> {
+    const id = this.client();
+    if (id === DEFAULT_CLIENT_ID || this.signedInHere.has(JSON.stringify([backend, session.username]))) return false;
+    return !(await signedInClients(this.options.clientSignInsPath ?? clientSignInsPath(this.env), backend, session.username)).includes(id);
+  }
   private requireStore(): CredentialStore {
     if (!this.store) throw new ToolingError('STORE_UNAVAILABLE', 'A machine credential store is required: macOS Keychain or Linux Secret Service with secret-tool.');
     return this.store;
@@ -137,6 +161,7 @@ export class MachineSessionService implements SessionService {
     if (explicit) return { session: explicit, source: 'environment' };
     const session = await this.saved(backend);
     if (!session) throw new ToolingError('NOT_AUTHENTICATED', 'No session is saved for this backend. Run login.');
+    if (await this.clientPending(backend, session)) throw clientSignInRequired(backend);
     return { session, source: 'machine' };
   }
   async selectionIdentity(input: string): Promise<{ key: string; expiresAt?: number }> {
@@ -246,7 +271,10 @@ export class MachineSessionService implements SessionService {
     let sessionEndsAt = explicit ? undefined : expiry(session?.refresh || '');
     const usableAccess = Boolean(session?.access && (!expiresAt || Date.parse(expiresAt) > Date.now()));
     let authenticated = explicit ? usableAccess : Boolean((usableAccess || session?.refresh) && !ended(session));
+    const clientPending = !explicit && authenticated && !!session && await this.clientPending(backend, session);
+    if (clientPending) authenticated = false;
     if (check) {
+      if (clientPending) throw clientSignInRequired(backend);
       if (!authenticated) throw !explicit && session && ended(session) ? sessionEnded(backend, session, 'NOT_AUTHENTICATED')
         : new ToolingError('NOT_AUTHENTICATED', 'No usable session is selected for this backend.');
       const profile = await this.request<any>(backend, 'GET', '/api/v1/users/me/');
@@ -262,7 +290,8 @@ export class MachineSessionService implements SessionService {
       persistence: explicit ? 'environment' : this.options.persistence?.mode ?? (this.store ? 'machine' : 'unavailable'),
       store: this.options.persistence?.name ?? this.store?.name ?? null,
       ...(session?.username ? { username: session.username } : {}),
-      ...(expiresAt ? { expiresAt } : {}), ...(sessionEndsAt ? { sessionEndsAt } : {}), ...(check ? { checked: true } : {})
+      ...(expiresAt ? { expiresAt } : {}), ...(sessionEndsAt ? { sessionEndsAt } : {}), ...(check ? { checked: true } : {}),
+      ...(clientPending ? { clientSignInRequired: true } : {})
     };
   }
   async request<T>(input: string, method: 'GET' | 'POST', apiPath: string, body?: unknown, retrySafe = method === 'GET', options?: { timeoutMs?: number }): Promise<T> {
@@ -357,6 +386,8 @@ export class MachineSessionService implements SessionService {
   }
   async refresh(input: string): Promise<SessionStatus> {
     const backend = requireBackend(input);
+    const saved = await this.saved(backend);
+    if (saved && await this.clientPending(backend, saved)) throw clientSignInRequired(backend);
     await this.renew(backend); // Explicitly renew the saved machine pair, not a user process override.
     return this.machineStatus(backend);
   }
@@ -379,6 +410,7 @@ export class MachineSessionService implements SessionService {
   }
   async login(input: string): Promise<SessionStatus> {
     const backend = requireBackend(input);
+    const clientId = this.client();
     if (!this.options.persistence) this.requireStore();
     // Probe before opening the browser. An old marked entry can be replaced by explicit login.
     try { await this.saved(backend); }
@@ -417,20 +449,40 @@ export class MachineSessionService implements SessionService {
       const address = server.address();
       if (!address || typeof address === 'string') throw new ToolingError('BROWSER_FAILED', 'Could not start the loopback callback.');
       const redirectUri = `http://127.0.0.1:${address.port}/callback`;
-      const params = new URLSearchParams({ client_id: 'mainsequence-cli', response_type: 'code', state, redirect_uri: redirectUri, code_challenge: challenge, code_challenge_method: 'S256', prompt: 'select_account' });
+      const params = new URLSearchParams({ client_id: clientId, response_type: 'code', state, redirect_uri: redirectUri, code_challenge: challenge, code_challenge_method: 'S256', prompt: 'select_account' });
       let opened = false;
       try { opened = await this.host.openBrowser(`${backend}/auth/cli/authorize/?${params}`); } catch { /* safe error below */ }
       if (!opened) throw new ToolingError('BROWSER_FAILED', 'Could not open the browser. Check your desktop browser configuration.');
       const code = await callback;
-      const session = this.remember(tokenPair(await this.http(backend, 'POST', '/auth/cli/token/', { client_id: 'mainsequence-cli', code, code_verifier: verifier, redirect_uri: redirectUri })));
-      await this.persist(backend, session);
-      if (!session.username) {
+      const session = this.remember(tokenPair(await this.http(backend, 'POST', '/auth/cli/token/', { client_id: clientId, code, code_verifier: verifier, redirect_uri: redirectUri })));
+      // The new sign-in becomes the shared session, saved under the session lease so that no renewal
+      // of the session it replaces is saved over it. The replaced session is then signed out; running
+      // tools reread the saved session and continue with the new one.
+      const replace = async () => {
+        let previous: MachineSession | null = null;
+        try { previous = await this.saved(backend); } catch { /* An unreadable entry is replaced unread. */ }
+        await this.persist(backend, session);
+        return previous;
+      };
+      const previous = this.options.sessionLock ? await this.options.sessionLock(backend, replace, this.options.signal) : await replace();
+      if (previous?.refresh && previous.refresh !== session.refresh) {
+        try { await this.http(backend, 'POST', '/auth/cli/revoke/', { refresh: previous.refresh }); }
+        catch { /* Revocation is best-effort: the replaced session is no longer saved anywhere. */ }
+      }
+      let username = session.username;
+      if (!username) {
         try {
-          const profile = await this.request<any>(backend, 'GET', '/api/v1/users/me/');
-          const username = profile?.user?.username || profile?.username;
+          // The fresh access token, directly: requests through the saved session wait for this sign-in.
+          const profile = await this.http<any>(backend, 'GET', '/api/v1/users/me/', undefined, session.access);
+          const value = profile?.user?.username || profile?.username;
           const latest = await this.saved(backend);
-          if (typeof username === 'string' && username.trim() && latest) await this.persist(backend, { ...latest, username: username.trim() });
+          if (typeof value === 'string' && value.trim() && latest) { username = value.trim(); await this.persist(backend, { ...latest, username }); }
         } catch { /* Profile is best-effort; the authorization pair is already durable. */ }
+      }
+      if (clientId !== DEFAULT_CLIENT_ID) {
+        this.signedInHere.add(JSON.stringify([backend, username]));
+        try { await recordClientSignIn(this.options.clientSignInsPath ?? clientSignInsPath(this.env), backend, username, clientId); }
+        catch { /* This process remembers it; a later run asks for one more sign-in. */ }
       }
       this.options.signal?.throwIfAborted();
       return this.machineStatus(backend);
