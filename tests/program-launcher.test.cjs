@@ -162,6 +162,10 @@ test('without Node.js and without a pinned program it says to install Node.js', 
   const result = await run(root, ['dist/entry.js'], { env: { HOME: dir, MAINSEQUENCE_NODE: 'program' } });
   assert.equal(result.status, 127);
   assert.match(result.stderr, /comes without MainSequence's program\. Install Node\.js 22 or newer/);
+  assert.doesNotMatch(result.stderr, /not found|denied/, 'the launcher stops with its own message, before running anything');
+  const prepared = await run(root, ['--prepare', 'dist/entry.js'], { env: { HOME: dir, MAINSEQUENCE_NODE: 'program' } });
+  assert.equal(prepared.status, 127, 'getting ready fails too');
+  assert.equal(prepared.stdout, '', 'and names nothing to run');
 });
 
 test('asks for an entry point', async t => {

@@ -130,7 +130,9 @@ choose() {
     echo "node $MAINSEQUENCE_NODE"; return
   fi
   if [ "${MAINSEQUENCE_NODE:-}" != program ] && found=$(installed); then echo "node $found"; return; fi
-  echo "program $(program)"
+  # An assignment, so a program that could not be got ready stops here with its status.
+  exe=$(program) || exit $?
+  echo "program $exe"
 }
 
 prepare=
