@@ -219,7 +219,7 @@ response arrived (ECONNREFUSED)`), and keep a JSON-RPC error's own message, reda
 ### Shared project-tool registry
 
 Both host plugins present every saved project MCP connection's tools as first-class tools
-of the host, named `ms_<tool>_<hash>` (for example `ms_crm_contacts_list_183f8138`), so a
+of the host, named `ms_<tool>_<hash>` (for example `ms_crm_contacts_list_2b6ebf10`), so a
 model calls `crm_contacts_list` like any other tool. This package owns that registry
 ([ADR 0004](docs/adr/0004-shared-project-tool-registry.md)); the plugins keep only what
 is specific to their host.

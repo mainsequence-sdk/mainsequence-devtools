@@ -128,20 +128,20 @@ test('macOS: a session is saved as the record the CLIs read, and read after its 
   const security = fakeSecurity();
   const account = sessionAccount(BACKEND);
 
-  saveSession(security.store, `${BACKEND}/`, { username: 'José', access: 'access-1', refresh: 'refresh-1' });
+  saveSession(security.store, `${BACKEND}/`, { username: 'Zoë', access: 'access-1', refresh: 'refresh-1' });
   const entry = security.entries.get(`${SESSION_SERVICE}\n${account}`);
   assert.equal(entry.comment, MARK);
   assert.match(entry.secret, /^[\x20-\x7e]+$/);
   assert.deepEqual(JSON.parse(entry.secret), {
     v: 1,
     backend: BACKEND,
-    username: 'José',
+    username: 'Zoë',
     access: 'access-1',
     refresh: 'refresh-1'
   });
 
   security.commands.length = 0;
-  assert.deepEqual(readSession(security.store, BACKEND), { username: 'José', access: 'access-1', refresh: 'refresh-1' });
+  assert.deepEqual(readSession(security.store, BACKEND), { username: 'Zoë', access: 'access-1', refresh: 'refresh-1' });
   assert.deepEqual(security.commands, [`inspect ${account}`, `read-secret ${account}`]);
 });
 
