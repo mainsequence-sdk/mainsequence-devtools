@@ -107,6 +107,49 @@ test('20 processes renew an expired shared session once and persist one returned
  assert.equal([...f.counts].filter(([key])=>key.includes('/auth/jwt-token/token/refresh/')).reduce((n,[,v])=>n+v,0),1);
 });
 
+// Closing a chat can kill the worker with its host, which leaves owner.json behind. Windows soon gives
+// that pid to another process (here, the next chat's MCP server took it), or the worker died before it
+// wrote the lock at all.
+test('a lock left by a killed worker is recovered, though its pid now names another live process', async t => {
+  for (const owner of ['pid of another live process', 'empty lock']) {
+    const f = await fixture(t);
+    const other = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+    t.after(() => other.kill());
+    await once(other, 'spawn');
+    const lock = path.join(f.directory, 'owner.json');
+    await fs.writeFile(lock, owner === 'empty lock' ? '' : JSON.stringify({ pid: other.pid }), { mode: 0o600 });
+    const old = new Date(Date.now() - 60_000); await fs.utimes(lock, old, old);
+    assert.deepEqual(await (await f.client.fetch(f.url + '/api/v1/users/me/')).json(), { username: 'fixture@example.test' }, owner);
+    const worker = (await f.client.status()).pid;
+    assert.notEqual(worker, other.pid, owner);
+    assert.equal(JSON.parse(await fs.readFile(lock, 'utf8')).pid, worker, `${owner}: the new worker holds the lock`);
+  }
+});
+
+// A worker started by hand, as a client starts one; it exits by itself when it leaves the lock alone.
+async function workerExits(directory, ms = 10_000) {
+  const child = spawn(process.execPath, [path.resolve('dist/shared/sharedTransport.js'), '--shared-http-worker', directory], { stdio: 'ignore' });
+  const timer = setTimeout(() => child.kill(), ms);
+  const [code, signal] = await once(child, 'exit'); clearTimeout(timer);
+  return code === 0 && !signal;
+}
+
+test('a worker that answers, or one still starting, keeps its lock', async t => {
+  const f = await fixture(t), lock = path.join(f.directory, 'owner.json');
+  const first = await f.client.status();
+  const old = new Date(Date.now() - 60_000); await fs.utimes(lock, old, old);
+  assert.equal(await workerExits(f.directory), true, 'a second worker leaves an answering one alone');
+  assert.equal(JSON.parse(await fs.readFile(lock, 'utf8')).pid, first.pid);
+  assert.equal((await f.client.status()).instanceId, first.instanceId);
+  // Nothing listens yet, but the lock is new and its pid runs: that worker is starting.
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'ms-http-test-'));
+  t.after(() => fs.rm(directory, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }));
+  const starting = JSON.stringify({ pid: first.pid });
+  await fs.writeFile(path.join(directory, 'owner.json'), starting, { mode: 0o600 });
+  assert.equal(await workerExits(directory), true, 'a second worker leaves a starting one alone');
+  assert.equal(await fs.readFile(path.join(directory, 'owner.json'), 'utf8'), starting);
+});
+
 test('a disconnected session lease owner releases a waiting client',async t=>{
  const f=await fixture(t),other=createSharedTransport({directory:f.directory});t.after(()=>other.close());
  let entered;const started=new Promise(resolve=>entered=resolve);let finish;
