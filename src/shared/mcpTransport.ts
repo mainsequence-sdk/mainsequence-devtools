@@ -23,6 +23,68 @@ export function failureReason(error: unknown): string {
   return typeof code === 'string' && /^[A-Z][A-Z0-9_]{1,40}$/.test(code) ? code : '';
 }
 
+/** What a server said about a failure, in its own words: `text` for a person, `code` for a program. */
+export type Problem = { text: string; code: string };
+const NO_PROBLEM: Problem = { text: '', code: '' };
+const sentence = (value: string) => /[.!?]$/.test(value) ? value : value + '.';
+const words = (value: unknown, max: number): string => typeof value === 'string' ? safeText(value, max)
+  : Array.isArray(value) && value.length && value.every(item => typeof item === 'string') ? safeText(value.join(' '), max) : '';
+/** The reason an error body gives: a problem document's `title` and `detail` ("Cloud tenancy required: No
+ * cloud tenancy is assigned to this organization."), a lone `detail`, `message` or `error`, or field errors
+ * ("name: This field is required."). Bounded and without control characters; the dispatcher redacts
+ * credentials before any host sees it. Empty text when the body gives no reason. */
+export function problemOf(body: unknown): Problem {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return NO_PROBLEM;
+  const row = body as Record<string, unknown>;
+  if (row.error && typeof row.error === 'object' && !Array.isArray(row.error)) {
+    const nested = problemOf(row.error);
+    if (nested.text) return nested;
+  }
+  const code = typeof row.code === 'string' && /^[A-Za-z0-9_.:-]{1,80}$/.test(row.code) ? row.code : '';
+  const title = words(row.title, 200), detail = words(row.detail, 1000) || words(row.message, 1000) || words(row.error, 1000);
+  if (title && detail && title !== detail) return { text: `${title.replace(/[.:!?]+$/, '')}: ${sentence(detail)}`, code };
+  if (title || detail) return { text: sentence(title || detail), code };
+  // Django REST field errors are lists: { "name": ["This field is required."] }.
+  const fields = Object.entries(row).filter(([key, value]) => Array.isArray(value) && /^[A-Za-z_][\w.-]{0,60}$/.test(key) && words(value, 300)).slice(0, 5)
+    .map(([key, value]) => (key === 'non_field_errors' ? '' : key + ': ') + sentence(words(value, 300)));
+  return { text: fields.join(' '), code };
+}
+/** The reason in an error response's JSON body, read up to 16 KB; nothing for other bodies. */
+export async function responseProblem(response: Response): Promise<Problem> {
+  if (!response.body) return NO_PROBLEM;
+  const reader = response.body.getReader(), chunks: Uint8Array[] = [];
+  let size = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value); size += value.byteLength;
+      if (size >= 16_384) break;
+    }
+  } catch { return NO_PROBLEM; } finally { void reader.cancel().catch(() => undefined); }
+  const raw = Buffer.concat(chunks).toString('utf8', 0, Math.min(size, 16_384)).trim();
+  if (!raw.startsWith('{')) return NO_PROBLEM;
+  try { return problemOf(JSON.parse(raw)); } catch { return NO_PROBLEM; }
+}
+/** The reason a failed platform tool result gives: its `structuredContent.body` (the backend's error), its
+ * structuredContent, or its text block, as JSON or as words. */
+export function toolProblem(output: unknown): Problem {
+  const result = output && typeof output === 'object' ? output as { structuredContent?: any; content?: unknown } : {};
+  for (const body of [result.structuredContent?.body, result.structuredContent]) {
+    const problem = problemOf(body);
+    if (problem.text) return problem;
+  }
+  const text = Array.isArray(result.content) ? result.content.find((row: any) => row?.type === 'text' && typeof row.text === 'string')?.text : undefined;
+  if (typeof text !== 'string') return { text: '', code: problemOf(result.structuredContent?.body).code };
+  try { const problem = problemOf(JSON.parse(text)); if (problem.text) return problem; } catch { /* plain words */ }
+  const plain = safeText(text, 300);
+  return { text: plain && !plain.startsWith('{') ? sentence(plain) : '', code: problemOf(result.structuredContent?.body).code };
+}
+/** "Cloud tenancy required: No cloud … organization. The backend X returned HTTP 409 (cloud_tenancy_required)
+ * for GET /api/…": the server's reason first, then which server answered which request with which status. */
+export const failedResponse = (problem: Problem, where: string, status: string, request: string): string =>
+  (problem.text ? problem.text + ' ' : '') + `${where} ${status}${problem.code ? ` (${problem.code})` : ''} for ${request}.`;
+
 /** The platform's stateless Streamable HTTP profile; no legacy SSE endpoint. */
 export class McpTransport {
   private sequence = 0;
@@ -99,9 +161,8 @@ export async function readMcpResponse(response: Response, message: Record<string
     throw new ToolingError('UNSUPPORTED_ACTION', 'Stateful MCP sessions are outside the platform profile.');
   }
   if (!response.ok) {
-    await response.body?.cancel();
     throw new ToolingError(response.status === 401 ? 'AUTH_REJECTED' : response.status === 403 ? 'FORBIDDEN' : 'API_ERROR',
-      'The ' + target + ' returned HTTP ' + response.status + ' for ' + describeMcpMessage(message) + '.');
+      failedResponse(await responseProblem(response), 'The ' + target, 'returned HTTP ' + response.status, describeMcpMessage(message)));
   }
   if (!Object.hasOwn(message, 'id')) {
     await response.body?.cancel();

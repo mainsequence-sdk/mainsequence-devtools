@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { ActionResult, SessionService, ToolingError } from './models';
 import { requireBackend } from './session';
-import { McpTransport } from './mcpTransport';
+import { McpTransport, toolProblem } from './mcpTransport';
 import { waitForAgentReadiness } from './agentReadiness';
 import { inlineAgentAsset, AgentAsset } from './agentIcon';
 
@@ -93,8 +93,9 @@ export class AgentClient {
         if (mutation) sent = true;
         const output = await client.request('tools/call', { name, arguments: args });
         if (output?.isError) {
-          const code = text(output.structuredContent?.body?.code, 100).replace(/[^a-zA-Z0-9_-]/g, '');
-          throw new ToolingError('API_ERROR', `${name} could not complete${code ? ` (${code})` : ''}. Check agent availability and access. The call was not replayed.`);
+          const problem = toolProblem(output);
+          throw new ToolingError('API_ERROR', (problem.text ? problem.text + ' ' : '') + `${name} could not complete${problem.code ? ` (${problem.code})` : ''}.`
+            + (problem.text ? '' : ' Check agent availability and access.') + ' The call was not replayed.');
         }
         if (!output?.structuredContent || typeof output.structuredContent !== 'object') throw new ToolingError('API_ERROR', 'The platform returned an invalid agent result.');
         return output.structuredContent;

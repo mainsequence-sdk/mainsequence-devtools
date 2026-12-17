@@ -260,7 +260,8 @@ test('a refresh ends within its budget: connections not read by then are unavail
   assert.ok(signals.length && signals.every(signal => signal.aborted), 'the hung reads were abandoned with the refresh');
   // The reader alone reports how long it took and what it left unread.
   const read = await readProjectToolCatalog(hanging, { backend, budgetMs: 100 });
-  assert.ok(read.durationMs >= 100 && read.durationMs < 1_500); assert.deepEqual(read.unavailable, ['Metrics', 'Slow']); assert.equal(read.catalog.connections.length, 2);
+  // Node's timers run on a clock cached per loop turn, so a 100 ms budget can end 99 ms after Date.now() began.
+  assert.ok(read.durationMs >= 95 && read.durationMs < 1_500, String(read.durationMs)); assert.deepEqual(read.unavailable, ['Metrics', 'Slow']); assert.equal(read.catalog.connections.length, 2);
   assert.ok(readProjectToolCatalog(healthy(), { backend }).then(result => result.durationMs >= 0 && result.unavailable.length === 0));
 });
 

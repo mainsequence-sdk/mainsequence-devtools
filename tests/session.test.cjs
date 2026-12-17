@@ -195,13 +195,50 @@ test('403 is a missing permission: no renewal, no retry and no sign-in prompt', 
     : fetch(url, init);
   const result = await createDevTools({ host: createNodeHost(), env: {}, store, fetch: fetchImpl }).dispatch({ action: 'repositories', backend });
   assert.equal(result.error.code, 'FORBIDDEN');
-  assert.match(result.error.message, /^The backend http:\/\/127\.0\.0\.1:\d+ denied GET \/api\/v1\/code-repositories\/ \(HTTP 403\): the signed-in account does not have permission for it\.$/);
+  assert.match(result.error.message, /^You do not have permission to perform this action\. The backend http:\/\/127\.0\.0\.1:\d+ answered HTTP 403 for GET \/api\/v1\/code-repositories\/\.$/, 'the backend\'s own reason');
   assert.deepEqual(calls.map(call => call.path), ['/api/v1/code-repositories/']);
   assert.equal(readSession(store, backend).access, 'fixture-access-1');
   const { readMcpResponse } = require('../dist/shared/mcpTransport.js');
   for (const [status, code] of [[401, 'AUTH_REJECTED'], [403, 'FORBIDDEN'], [500, 'API_ERROR']]) {
     await assert.rejects(readMcpResponse(new Response('{}', { status }), { jsonrpc: '2.0', id: 1, method: 'tools/list' }, 'project MCP https://crm.example'), error => error.code === code);
   }
+});
+
+test('backend errors show the backend\'s own title, detail and code, not only the status', async t => {
+  const { backend } = await fixtureBackend(t);
+  const store = memoryStore(); saveSession(store, backend, { username: 'shared', access: 'fixture-access-1', refresh: 'fixture-refresh-1' });
+  const problem = { code: 'cloud_tenancy_required', title: 'Cloud tenancy required', detail: 'No cloud tenancy is assigned to this organization.' };
+  const answer = (status, body, type = 'application/json') => async (url, init) => new URL(url).pathname.startsWith('/api/v1/organization-environments/')
+    ? new Response(body, { status, headers: { 'content-type': type } }) : fetch(url, init);
+  const environments = async fetchImpl => (await createDevTools({ host: createNodeHost(), env: {}, store, fetch: fetchImpl }).dispatch({ action: 'organization-environments', backend })).error;
+  const refused = await environments(answer(409, JSON.stringify(problem), 'application/problem+json'));
+  assert.equal(refused.code, 'API_ERROR');
+  assert.equal(refused.message, `Cloud tenancy required: No cloud tenancy is assigned to this organization. The backend ${backend} returned HTTP 409 (cloud_tenancy_required) for GET /api/v1/organization-environments/?limit=100&offset=0.`);
+  // A lone detail, field errors, and a body with no reason in it.
+  assert.equal((await environments(answer(400, JSON.stringify({ detail: 'Bad page' })))).message, `Bad page. The backend ${backend} returned HTTP 400 for GET /api/v1/organization-environments/?limit=100&offset=0.`);
+  assert.equal((await environments(answer(400, JSON.stringify({ limit: ['Ensure this value is less than or equal to 50.'], non_field_errors: ['Pick one.'] })))).message,
+    `limit: Ensure this value is less than or equal to 50. Pick one. The backend ${backend} returned HTTP 400 for GET /api/v1/organization-environments/?limit=100&offset=0.`);
+  for (const [body, type] of [['<html><body>Bad gateway</body></html>', 'text/html'], ['{not json', 'application/json'], ['', 'application/json'], [JSON.stringify({ status: 502 }), 'application/json']]) {
+    assert.equal((await environments(answer(502, body, type))).message, `The backend ${backend} returned HTTP 502 for GET /api/v1/organization-environments/?limit=100&offset=0.`, body);
+  }
+  // Control characters are dropped and long reasons are bounded.
+  const long = (await environments(answer(409, JSON.stringify({ title: 'Held\u0007', detail: 'x'.repeat(5000) })))).message;
+  assert.ok(long.startsWith('Held: ' + 'x'.repeat(1000) + '. The backend '), long.slice(0, 40));
+  // A project or platform MCP endpoint's error response says why too.
+  const { readMcpResponse } = require('../dist/shared/mcpTransport.js');
+  await assert.rejects(readMcpResponse(new Response(JSON.stringify(problem), { status: 409, headers: { 'content-type': 'application/json' } }), { jsonrpc: '2.0', id: 1, method: 'tools/list' }, 'platform MCP https://api.example'),
+    error => error.code === 'API_ERROR' && error.message === 'Cloud tenancy required: No cloud tenancy is assigned to this organization. The platform MCP https://api.example returned HTTP 409 (cloud_tenancy_required) for tools/list.');
+});
+
+test('a failed platform tool result shows the backend\'s reason from its body or text', () => {
+  const { toolProblem } = require('../dist/shared/mcpTransport.js');
+  const problem = { code: 'cloud_tenancy_required', title: 'Cloud tenancy required', detail: 'No cloud tenancy is assigned to this organization.' };
+  const text = 'Cloud tenancy required: No cloud tenancy is assigned to this organization.';
+  assert.deepEqual(toolProblem({ isError: true, content: [], structuredContent: { status: 409, body: problem } }), { text, code: 'cloud_tenancy_required' });
+  assert.deepEqual(toolProblem({ isError: true, content: [{ type: 'text', text: JSON.stringify(problem) }] }), { text, code: 'cloud_tenancy_required' });
+  assert.deepEqual(toolProblem({ isError: true, content: [{ type: 'text', text: 'Agent is paused' }] }), { text: 'Agent is paused.', code: '' });
+  assert.deepEqual(toolProblem({ isError: true, content: [], structuredContent: { body: { code: 'agent_paused' } } }), { text: '', code: 'agent_paused' });
+  assert.deepEqual(toolProblem({ isError: true, content: [{ type: 'text', text: '{"status":500}' }] }), { text: '', code: '' });
 });
 
 test('per-request timeout accommodates the advertised agent deadline and rejects values beyond the cap before HTTP', async t => {
