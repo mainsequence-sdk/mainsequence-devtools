@@ -144,10 +144,13 @@ function Get-Download($name, $version, $base, $platform, $folder, $programs, $di
       Fail "the downloaded MainSequence program does not run on this machine$reason. $install."
     }
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
-    # A session downloading at the same time may have put it there first, and may be running it. Right after the
-    # check above ran it, an antivirus scanner can still hold the new program for a moment: try again for 10 seconds.
+    # A session downloading at the same time may have put the program there first, and may be about to run it: keep
+    # that one. File.Move renames in one step and fails when the program is there; Move-Item -Force would delete it
+    # first, and a session starting it in that moment found no program. Right after the check above ran the new
+    # program, an antivirus scanner can still hold it for a moment: try again for 10 seconds.
     for ($try = 1; ; $try++) {
-      try { Move-Item -LiteralPath $unpacked -Destination $exe -Force; break }
+      if (Test-Path -LiteralPath $exe -PathType Leaf) { break }
+      try { [System.IO.File]::Move($unpacked, $exe); break }
       catch {
         if (Test-Path -LiteralPath $exe -PathType Leaf) { break }
         if ($try -ge 40) { throw }

@@ -75,8 +75,10 @@ async function stop(pid) {
   for (let i = 0; i < 50; i++) { try { process.kill(pid, 0); } catch { return; } await new Promise(resolve => setTimeout(resolve, 100)); }
 }
 
-async function serve(t, dir) {
+/** Serves the files in `dir`; `before` runs as each request comes in, before the answer. */
+async function serve(t, dir, before = () => {}) {
   const server = http.createServer((request, response) => {
+    before(request);
     const file = path.join(dir, path.basename(request.url));
     if (fs.existsSync(file)) response.end(fs.readFileSync(file)); else { response.writeHead(404); response.end(); }
   });
@@ -175,7 +177,7 @@ test('Windows: keeps a downloaded program only when it matches the pinned SHA-25
 
 test('Windows: builds a real program, downloads it through the launcher, runs it and starts the shared HTTP worker over a named pipe', {
   skip: process.env.MAINSEQUENCE_TEST_PROGRAM_BUILD !== '1' && 'set MAINSEQUENCE_TEST_PROGRAM_BUILD=1 to download Node.js and build a program',
-  timeout: 300_000,
+  timeout: 600_000,
 }, async t => {
   const { buildProgram, programManifest, nodeVersion, PLATFORMS, archivesFor } = require('../program/build.cjs');
   const dir = temporary(t), root = plugin(dir), out = path.join(dir, 'release');
@@ -207,6 +209,52 @@ if (!devtools.runProgramRole()) (async () => {
   assert.notEqual(answer.worker, answer.self, 'the HTTP worker is its own process');
   const installed = path.join(env.APPDATA, 'MainSequenceCLI', 'programs', FOLDER, `${NAME}.exe`);
   assert.equal(fs.existsSync(installed), true);
+
+  /** A first start in a fresh profile and a plugin folder of its own, downloading from `mirror`. */
+  const firstStart = (name, mirror) => {
+    const folder = path.join(dir, name);
+    fs.mkdirSync(folder);
+    const other = plugin(folder);
+    fs.copyFileSync(path.join(root, 'runtime', 'program.txt'), path.join(other, 'runtime', 'program.txt'));
+    const home = environment(path.join(dir, name, 'home'), { MAINSEQUENCE_NODE: 'program', MAINSEQUENCE_PROGRAM_MIRROR: mirror });
+    return { launcher: path.join(other, 'runtime', 'mainsequence-run.cmd'), env: home, programs: path.join(home.APPDATA, 'MainSequenceCLI', 'programs') };
+  };
+  const answered = async result => {
+    assert.equal(result.status, 0, result.stderr);
+    const answer = JSON.parse(result.stdout);
+    defer(t, () => stop(answer.worker));
+    assert.deepEqual(answer.info, { name: NAME, version: VERSION });
+    return answer;
+  };
+
+  await t.test('a launcher that finishes its download second keeps the program another one put there first', async () => {
+    // Another session's launcher puts the program in place while this one downloads, and may be about to start it.
+    // Replacing it (Move-Item -Force deletes it first) left a moment with no program: that session failed.
+    let placed, identity;
+    const mirror = await serve(t, out, () => {
+      if (identity) return;
+      fs.mkdirSync(path.dirname(placed), { recursive: true });
+      fs.copyFileSync(installed, placed);
+      identity = fs.statSync(placed, { bigint: true }).ino;
+    });
+    const start = firstStart('second', mirror);
+    placed = path.join(start.programs, FOLDER, `${NAME}.exe`);
+    const result = await run(start.launcher, ['dist/entry.js'], { env: start.env });
+    assert.match(result.stderr, /downloading MainSequence/);
+    await answered(result);
+    assert.equal(fs.statSync(placed, { bigint: true }).ino, identity, 'the program already in place is the same file');
+    assert.deepEqual(fs.readdirSync(start.programs), [FOLDER], 'the launcher removed its download');
+  });
+
+  await t.test('launchers started at the same moment on a first start all run the program', async () => {
+    // As when Codex starts its MCP server and the hooks of a first chat together: each downloads, and they finish close together.
+    const start = firstStart('together', url);
+    const results = await Promise.all([0, 1, 2, 3].map(() => run(start.launcher, ['dist/entry.js'], { env: start.env })));
+    for (const [i, result] of results.entries()) await answered(result).catch(error => { throw new Error(`launcher ${i}: ${error.message}`, { cause: error }); });
+    assert.deepEqual(fs.readdirSync(start.programs), [FOLDER]);
+    assert.deepEqual(fs.readdirSync(path.join(start.programs, FOLDER)).filter(name => name !== '.used'), [`${NAME}.exe`]);
+  });
+
   // Later starts find the program and download nothing; cmd.exe finds it without PowerShell.
   const again = await run(path.join(root, 'runtime', 'mainsequence-run.ps1'), ['--prepare', 'dist/entry.js'], { env });
   assert.equal(again.stdout.trim(), `program ${installed}`);
