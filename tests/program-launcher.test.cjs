@@ -7,6 +7,9 @@ const http = require('node:http');
 const crypto = require('node:crypto');
 const { spawn, spawnSync } = require('node:child_process');
 
+// Windows has its own launcher, tested in program-launcher-windows.test.cjs.
+if (process.platform === 'win32') return;
+
 const launcher = path.resolve(__dirname, '..', 'runtime', 'mainsequence-run.sh');
 const platform = `${process.platform}-${process.arch}`;
 const BASE_PATH = '/usr/bin:/bin:/usr/sbin:/sbin';
@@ -219,7 +222,8 @@ if (!devtools.runProgramRole()) (async () => {
   const built = await buildProgram({ name: NAME, version: VERSION, entry, outDir: out, esbuild: require('esbuild'), postject: require.resolve('postject/dist/cli.js') });
   assert.deepEqual(Object.keys(built.archives).sort(), [`${platform}.tar.gz`, `${platform}.tar.xz`]);
   // Every platform's archive is pinned by the release; this machine's stands in for the others here.
-  for (const other of require('../program/build.cjs').PLATFORMS.filter(p => p !== platform)) for (const ext of ['tar.xz', 'tar.gz']) fs.copyFileSync(path.join(out, `${FOLDER}.${ext}`), path.join(out, `${NAME}-v${VERSION}-${other}.${ext}`));
+  const { PLATFORMS, archivesFor } = require('../program/build.cjs');
+  for (const other of PLATFORMS.filter(p => p !== platform)) for (const ext of archivesFor(other)) fs.copyFileSync(path.join(out, `${FOLDER}.tar.gz`), path.join(out, `${NAME}-v${VERSION}-${other}.${ext}`));
   const server = await serve(t, out);
   fs.writeFileSync(path.join(root, 'runtime', 'program.txt'), programManifest({ name: NAME, version: VERSION, url: server.url, dir: out }));
   const socketDir = fs.mkdtempSync(path.join('/tmp', 'ms-sea-'));

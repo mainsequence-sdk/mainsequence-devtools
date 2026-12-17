@@ -119,7 +119,8 @@ test('the session entry of a backend has the name the CLIs give it', () => {
 });
 
 test('no store is opened where the extension can reach none', () => {
-  assert.equal(openCredentialStore({ platform: 'win32' }), null);
+  assert.equal(openCredentialStore({ platform: 'win32', env: { SystemRoot: 'C:\\Windows' }, isExecutable: () => false }), null);
+  assert.equal(openCredentialStore({ platform: 'freebsd', env: { PATH: '/usr/bin' }, isExecutable: () => true }), null);
   assert.equal(openCredentialStore({ platform: 'linux', env: { PATH: '/usr/bin' }, isExecutable: () => false }), null);
   assert.equal(openCredentialStore({ platform: 'darwin', isExecutable: () => false }), null);
 });
@@ -245,4 +246,103 @@ test('Linux: a Secret Service that cannot be reached is an error, not a missing 
     () => readSession(secretTool.store, BACKEND),
     error => error instanceof CredentialStoreError && !(error instanceof ForeignEntryError)
   );
+});
+
+/**
+ * Windows PowerShell running the store's script against Credential Manager, with the behaviour of
+ * the keyring library's WinVaultKeyring that the script copies. Credentials hold UTF-16 secrets.
+ */
+function fakeCredentialManager({ answer } = {}) {
+  const credentials = new Map();
+  const calls = [];
+  function run(program, args, options) {
+    assert.equal(program, 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe');
+    const script = Buffer.from(args[args.indexOf('-EncodedCommand') + 1], 'base64').toString('utf16le');
+    assert.match(script, /CredReadW/);
+    assert.equal(args.includes('-NoProfile'), true);
+    const request = JSON.parse(options.input);
+    calls.push(request);
+    if (answer) return answer;
+    const read = target => credentials.get(target);
+    const compound = `${request.account}@${request.service}`;
+    const out = {};
+    if (request.op === 'read') {
+      let found = read(request.service);
+      if (!found || found.user !== request.account) found = read(compound);
+      if (found) out.secret = Buffer.from(found.blob.toString('utf16le'), 'utf8').toString('base64');
+    } else if (request.op === 'write') {
+      const existing = read(request.service);
+      if (existing) credentials.set(`${existing.user}@${request.service}`, existing);
+      credentials.set(request.service, { user: request.account, blob: Buffer.from(Buffer.from(request.secret, 'base64').toString('utf8'), 'utf16le') });
+    } else if (request.op === 'remove') {
+      out.removed = false;
+      for (const target of [request.service, compound]) {
+        if (read(target)?.user === request.account) { credentials.delete(target); out.removed = true; }
+      }
+    }
+    return { status: 0, stdout: JSON.stringify(out), stderr: '' };
+  }
+  return {
+    credentials,
+    calls,
+    store: openCredentialStore({ platform: 'win32', env: { SystemRoot: 'C:\\Windows' }, run, isExecutable: () => true })
+  };
+}
+
+test('Windows: sessions are the Credential Manager entries the Python CLI\'s keyring writes', () => {
+  const manager = fakeCredentialManager();
+  assert.equal(manager.store.name, 'Windows Credential Manager');
+  const other = 'https://other.example';
+  saveSession(manager.store, BACKEND, { username: 'person@example.com', access: 'a', refresh: 'r' });
+  assert.deepEqual([...manager.credentials.keys()], [SESSION_SERVICE]);
+  assert.equal(manager.credentials.get(SESSION_SERVICE).user, sessionAccount(BACKEND));
+  assert.equal(JSON.parse(manager.credentials.get(SESSION_SERVICE).blob.toString('utf16le')).backend, BACKEND);
+  // A second account takes the service's own entry; the first moves to "<account>@<service>".
+  saveSession(manager.store, other, { username: 'person@example.com', access: 'b', refresh: 's' });
+  assert.equal(manager.credentials.get(SESSION_SERVICE).user, sessionAccount(other));
+  assert.equal(manager.credentials.get(`${sessionAccount(BACKEND)}@${SESSION_SERVICE}`).user, sessionAccount(BACKEND));
+  assert.equal(readSession(manager.store, BACKEND).access, 'a');
+  assert.equal(readSession(manager.store, other).access, 'b');
+  assert.equal(clearSession(manager.store, BACKEND), true);
+  assert.equal(readSession(manager.store, BACKEND), null);
+  assert.equal(readSession(manager.store, other).access, 'b', 'the other backend stays signed in');
+  assert.equal(manager.calls.every(call => !('secret' in call) || !Buffer.from(call.secret, 'base64').toString('utf8').includes('\n')), true);
+});
+
+test('Windows: an unreachable Credential Manager is an error, and a session too large for it is refused', () => {
+  const failing = fakeCredentialManager({ answer: { status: 0, stdout: JSON.stringify({ error: 'Access is denied' }), stderr: '' } });
+  assert.throws(() => readSession(failing.store, BACKEND), error => error instanceof CredentialStoreError && /Access is denied/.test(error.message));
+  const broken = fakeCredentialManager({ answer: { status: 1, stdout: '', stderr: 'Add-Type : compilation failed\n' } });
+  assert.throws(() => readSession(broken.store, BACKEND), /could not be reached: Add-Type : compilation failed/);
+  const manager = fakeCredentialManager();
+  assert.throws(() => saveSession(manager.store, BACKEND, { username: 'u', access: 'x'.repeat(2000), refresh: 'r' }), /more than the 2560 bytes/);
+  assert.equal(manager.calls.length, 0);
+});
+
+test('Windows: the real Credential Manager round-trips with the Python keyring library', {
+  skip: (process.platform !== 'win32' || process.env.MAINSEQUENCE_TEST_WINDOWS_CREDENTIALS !== '1') && 'Windows only; set MAINSEQUENCE_TEST_WINDOWS_CREDENTIALS=1 (needs Python with keyring)'
+}, () => {
+  const { spawnSync } = require('node:child_process');
+  const store = openCredentialStore();
+  const service = `MainSequenceDevtoolsTest.${process.pid}`;
+  const python = code => {
+    const result = spawnSync(process.env.PYTHON || 'python', ['-c', `import sys, keyring.backends.Windows as w\nk = w.WinVaultKeyring()\n${code}`], { encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout;
+  };
+  try {
+    store.write(service, 'first', '{"access":"one"}');
+    assert.equal(python(`sys.stdout.write(k.get_password(${JSON.stringify(service)}, 'first'))`), '{"access":"one"}');
+    python(`k.set_password(${JSON.stringify(service)}, 'second', '{"access":"two"}')`);
+    assert.equal(store.read(service, 'second'), '{"access":"two"}');
+    assert.equal(store.read(service, 'first'), '{"access":"one"}', 'keyring moved the first account to its compound name');
+    store.write(service, 'third', '{"access":"three"}');
+    assert.equal(python(`sys.stdout.write(k.get_password(${JSON.stringify(service)}, 'second'))`), '{"access":"two"}');
+    assert.equal(python(`sys.stdout.write(k.get_password(${JSON.stringify(service)}, 'third'))`), '{"access":"three"}');
+    assert.equal(store.read(service, 'missing'), null);
+    assert.equal(store.remove(service, 'third'), true);
+    assert.equal(python(`sys.stdout.write(str(k.get_password(${JSON.stringify(service)}, 'third')))`), 'None');
+  } finally {
+    for (const account of ['first', 'second', 'third']) try { store.remove(service, account); } catch { /* cleanup */ }
+  }
 });

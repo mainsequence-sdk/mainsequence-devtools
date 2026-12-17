@@ -14,6 +14,8 @@
       "default": "./dist/index.js"
     },
     "./runtime/mainsequence-run.sh": "./runtime/mainsequence-run.sh",
+    "./runtime/mainsequence-run.ps1": "./runtime/mainsequence-run.ps1",
+    "./runtime/mainsequence-run.cmd": "./runtime/mainsequence-run.cmd",
     "./program/build.cjs": "./program/build.cjs"
   },
   "bin": {

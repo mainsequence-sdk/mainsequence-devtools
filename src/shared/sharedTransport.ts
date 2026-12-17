@@ -1,6 +1,8 @@
 /** Opt-in, per-user HTTP owner for desktop hosts with one process per chat.
- * Credentials and cached responses stay in memory. The private Unix socket is
- * local IPC, not a new login, backend, public listener, or autonomous poller.
+ * Credentials and cached responses stay in memory. The Unix socket, or the named pipe on Windows,
+ * is local IPC, not a new login, backend, public listener, or autonomous poller. Both ends prove
+ * they hold the token in the user's private directory before any request crosses it: on Windows
+ * the pipe's name is visible to every user and could be taken first.
  */
 import * as net from 'node:net';
 import * as http from 'node:http';
@@ -8,12 +10,12 @@ import * as https from 'node:https';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as os from 'node:os';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { Readable } from 'node:stream';
 import { readMcpResponse } from './mcpTransport';
 
-const PROTOCOL = 2, MAX_BYTES = 8_000_000, MAX_FRAME = 12_000_000;
+const PROTOCOL = 3, MAX_BYTES = 8_000_000, MAX_FRAME = 12_000_000;
 type WireRequest = { url: string; method: string; headers: [string, string][]; body?: string; read: boolean; fresh: boolean };
 type WireResponse = { status: number; headers: [string, string][]; body: string };
 export type SharedTransportStatus = { protocol: number; instanceId: string; pid: number; clients: number; requests: number; cacheHits: number; coalesced: number; active: number; connections: number; maxConnectionsPerOrigin: number };
@@ -21,10 +23,24 @@ export type SessionLock = <T>(backend: string, run: () => Promise<T>, signal?: A
 const unavailable = () => new Error('Shared MainSequence transport disconnected. No request was replayed. Read the saved operation receipt before recovery.');
 const hash = (input: string) => createHash('sha256').update(input).digest('hex');
 function headerPairs(headers: Headers): [string, string][] { const pairs: [string, string][] = []; headers.forEach((value, key) => pairs.push([key, value])); return pairs; }
+const windows = process.platform === 'win32';
 function privateDirectory(directory: string) {
   fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
   const stat = fs.lstatSync(directory);
-  if (!stat.isDirectory() || stat.isSymbolicLink() || stat.uid !== process.getuid?.() || (stat.mode & 0o077)) throw new Error('Shared transport requires a private directory owned by the current user.');
+  // On Windows the user's temporary folder is private by its access list; mode bits and uid say nothing.
+  if (!stat.isDirectory() || stat.isSymbolicLink() || !windows && (stat.uid !== process.getuid?.() || (stat.mode & 0o077))) throw new Error('Shared transport requires a private directory owned by the current user.');
+}
+/** Where the worker listens: a socket in the private directory, or on Windows a pipe named after it. */
+const endpoint = (directory: string) => windows ? `\\\\.\\pipe\\mainsequence-http-v${PROTOCOL}-${hash(path.resolve(directory)).slice(0, 24)}` : path.join(directory, 'transport.sock');
+const tokenFile = (directory: string) => path.join(directory, 'token');
+const proof = (token: string, side: string, nonce: string) => createHmac('sha256', token).update(side + ':' + nonce).digest('hex');
+function sameProof(expected: string, given: unknown) {
+  return typeof given === 'string' && given.length === expected.length && timingSafeEqual(Buffer.from(given), Buffer.from(expected));
+}
+/** What a worker started from here needs of the environment; Windows networking needs its system folders. */
+function workerEnvironment(): NodeJS.ProcessEnv {
+  const keep = windows ? ['PATH', 'SystemRoot', 'SYSTEMROOT', 'windir', 'TEMP', 'TMP', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'ComSpec', 'PATHEXT'] : ['PATH'];
+  return { ...Object.fromEntries(keep.filter(key => process.env[key] !== undefined).map(key => [key, process.env[key]])), HOME: os.homedir() };
 }
 function frames(socket: net.Socket, receive: (message: any) => void) {
   let buffer = '';
@@ -49,9 +65,9 @@ export function isProgram(): boolean {
 
 /** All participating processes share one owner. No fallback creates a private pool. */
 export function createSharedTransport(options: { directory?: string } = {}) {
-  if (process.platform === 'win32') throw new Error('Shared MainSequence transport currently requires Unix-domain sockets.');
-  const directory = options.directory ?? path.join(os.tmpdir(), `ms-http-v${PROTOCOL}-${process.getuid!()}-${hash(os.homedir()).slice(0, 12)}`);
-  const socketPath = path.join(directory, 'transport.sock');
+  const user = windows ? hash(os.userInfo().username).slice(0, 12) : String(process.getuid!());
+  const directory = options.directory ?? path.join(os.tmpdir(), `ms-http-v${PROTOCOL}-${user}-${hash(os.homedir()).slice(0, 12)}`);
+  const socketPath = endpoint(directory);
   // Capture the worker and its two internal dependencies now. Codex can remove
   // this installation while a chat is alive; a later reconnect still works.
   // A program holds the worker's code already and starts the worker as itself.
@@ -66,19 +82,36 @@ export function createSharedTransport(options: { directory?: string } = {}) {
     if (connecting) return connecting;
     connecting = (async () => {
       privateDirectory(directory);
+      // Connected only once the worker proved it holds the token; nothing is sent to anyone else.
       const attempt = () => new Promise<net.Socket>((resolve, reject) => {
-        const next = net.createConnection(socketPath);
-        next.once('error', reject);
-        next.once('connect', () => { next.removeListener('error', reject); resolve(next); });
+        const next = net.createConnection(socketPath), nonce = randomBytes(16).toString('hex');
+        const fail = (error: Error) => { next.destroy(); reject(error); };
+        const timer = setTimeout(() => fail(new Error('The shared transport did not answer.')), 2000);
+        next.once('error', fail);
+        next.once('connect', () => { next.write(JSON.stringify({ op: 'hello', nonce }) + '\n'); });
+        let buffer = '';
+        const hello = (chunk: Buffer) => {
+          buffer += chunk.toString('utf8');
+          const end = buffer.indexOf('\n'); if (end < 0) { if (buffer.length > 4096) fail(new Error('The shared transport answered wrongly.')); return; }
+          next.removeListener('data', hello); clearTimeout(timer);
+          let answer: any, token: string;
+          try { answer = JSON.parse(buffer.slice(0, end)); token = fs.readFileSync(tokenFile(directory), 'utf8'); } catch { fail(new Error('The shared transport answered wrongly.')); return; }
+          if (!sameProof(proof(token, 'worker', nonce), answer?.proof) || typeof answer.nonce !== 'string') { fail(new Error('The shared transport did not prove it is this user\'s.')); return; }
+          next.write(JSON.stringify({ op: 'auth', proof: proof(token, 'client', answer.nonce) }) + '\n');
+          next.removeListener('error', fail);
+          if (buffer.length > end + 1) next.unshift(Buffer.from(buffer.slice(end + 1), 'utf8'));
+          resolve(next);
+        };
+        next.on('data', hello);
       });
       let next: net.Socket | undefined;
       try { next = await attempt(); } catch {
         // The worker takes an exclusive lock before listening; concurrent clients
         // may start contenders but only one can own the upstream connection pool.
-        const env = { PATH: process.env.PATH, HOME: os.homedir() };
+        const env = workerEnvironment();
         const worker = program
-          ? spawn(process.execPath, ['--shared-http-worker', directory], { cwd: os.homedir(), detached: true, stdio: 'ignore', env })
-          : spawn(process.execPath, ['-'], { cwd: os.homedir(), detached: true, stdio: ['pipe', 'ignore', 'ignore'], env });
+          ? spawn(process.execPath, ['--shared-http-worker', directory], { cwd: os.homedir(), detached: true, stdio: 'ignore', env, windowsHide: true })
+          : spawn(process.execPath, ['-'], { cwd: os.homedir(), detached: true, stdio: ['pipe', 'ignore', 'ignore'], env, windowsHide: true });
         if (!program) { worker.stdin!.on('error', () => {}); worker.stdin!.end(workerSource); }
         worker.on('error', () => {}); worker.unref();
         for (let n = 0; n < 100 && !next; n++) {
@@ -152,7 +185,7 @@ function responseFor(value: WireResponse, request: WireRequest): WireResponse {
 
 async function runWorker(directory: string) {
   privateDirectory(directory);
-  const lock = path.join(directory, 'owner.json'), socketPath = path.join(directory, 'transport.sock');
+  const lock = path.join(directory, 'owner.json'), socketPath = endpoint(directory);
   try { fs.writeFileSync(lock, JSON.stringify({ pid: process.pid }), { flag: 'wx', mode: 0o600 }); }
   catch {
     try { const owner = JSON.parse(fs.readFileSync(lock, 'utf8')); process.kill(owner.pid, 0); return; }
@@ -206,12 +239,27 @@ async function runWorker(directory: string) {
     return { status: response.status, headers, body: Buffer.concat(parts).toString('base64') };
   };
   function send(socket: net.Socket, id: string, result?: unknown, error?: string) { if (!socket.destroyed) socket.write(JSON.stringify({ id, ...(error ? { error } : { result }) }) + '\n'); }
+  // A new token for each worker, written before it listens: a client that reaches this worker reads it.
+  const token = randomBytes(32).toString('hex');
+  fs.writeFileSync(tokenFile(directory) + '.' + process.pid, token, { mode: 0o600 });
+  fs.renameSync(tokenFile(directory) + '.' + process.pid, tokenFile(directory));
   const server = net.createServer(socket => {
     sockets.add(socket); const identity = randomUUID();
     socket.on('error', () => {});
+    const challenge = randomBytes(16).toString('hex');
+    let stage: 'hello' | 'auth' | 'ready' = 'hello';
+    const handshake = setTimeout(() => { if (stage !== 'ready') socket.destroy(); }, 5000); handshake.unref();
     const detach = (id?: string) => { for (const job of jobs.values()) { for (const [key, listener] of job.listeners) if (listener.socket === socket && (!id || listener.id === id)) job.listeners.delete(key); if (!job.listeners.size) job.controller.abort(); } };
     socket.on('close', () => { sockets.delete(socket); detach(); releaseFor(socket); });
     frames(socket, message => {
+      if (stage === 'hello') {
+        if (message?.op !== 'hello' || typeof message.nonce !== 'string' || message.nonce.length > 64) { socket.destroy(); return; }
+        stage = 'auth'; socket.write(JSON.stringify({ proof: proof(token, 'worker', message.nonce), nonce: challenge }) + '\n'); return;
+      }
+      if (stage === 'auth') {
+        if (message?.op !== 'auth' || !sameProof(proof(token, 'client', challenge), message.proof)) { socket.destroy(); return; }
+        stage = 'ready'; clearTimeout(handshake); return;
+      }
       const id = message.id;
       if (typeof id !== 'string' || id.length > 100) { socket.destroy(); return; }
       if (message.op === 'cancel') { detach(id); releaseFor(socket,id); return; }
@@ -263,11 +311,15 @@ async function runWorker(directory: string) {
       job.listeners.set(identity + id, { socket, id, request });
     });
   });
-  const cleanup = () => { for (const job of jobs.values()) job.controller.abort(); httpAgent.destroy(); httpsAgent.destroy(); server.close(); try { fs.unlinkSync(socketPath); fs.unlinkSync(lock); } catch { /* already cleaned */ } };
+  const cleanup = () => {
+    for (const job of jobs.values()) job.controller.abort(); httpAgent.destroy(); httpsAgent.destroy(); server.close();
+    // A pipe goes with its server; a socket file and the lock are removed.
+    for (const file of [...(windows ? [] : [socketPath]), lock]) try { fs.unlinkSync(file); } catch { /* already cleaned */ }
+  };
   for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, () => { cleanup(); process.exit(0); });
-  try { fs.unlinkSync(socketPath); } catch { /* first launch */ }
+  if (!windows) try { fs.unlinkSync(socketPath); } catch { /* first launch */ }
   server.on('error', () => { cleanup(); process.exitCode = 1; });
-  server.listen(socketPath, () => fs.chmodSync(socketPath, 0o600));
+  server.listen(socketPath, () => { if (!windows) fs.chmodSync(socketPath, 0o600); });
   let idleSince = Date.now();
   setInterval(() => { if (sockets.size || jobs.size) idleSince = Date.now(); else if (Date.now() - idleSince > 30_000) { cleanup(); process.exit(0); } }, 1000).unref();
 }
