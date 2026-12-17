@@ -54,8 +54,9 @@ function Find-Installed {
   foreach ($base in @($env:ProgramFiles, ${env:ProgramFiles(x86)})) { if ($base) { $candidates += Join-Path $base 'nodejs\node.exe' } }
   if ($env:NVM_SYMLINK) { $candidates += Join-Path $env:NVM_SYMLINK 'node.exe' }
   if ($env:LOCALAPPDATA) { $candidates += Join-Path $env:LOCALAPPDATA 'Volta\bin\node.exe' }
-  $fnm = Join-Path $env:APPDATA 'fnm\node-versions'
-  if (Test-Path -LiteralPath $fnm) {
+  $fnm = if ($env:FNM_DIR) { $env:FNM_DIR } elseif ($env:APPDATA) { Join-Path $env:APPDATA 'fnm' } else { $null }
+  if ($fnm) { $fnm = Join-Path $fnm 'node-versions' }
+  if ($fnm -and (Test-Path -LiteralPath $fnm)) {
     $candidates += Get-ChildItem -LiteralPath $fnm -Directory -ErrorAction SilentlyContinue |
       Sort-Object Name -Descending | ForEach-Object { Join-Path $_.FullName 'installation\node.exe' }
   }

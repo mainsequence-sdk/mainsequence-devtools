@@ -34,7 +34,8 @@ function defer(t, cleanup) {
 
 function temporary(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ms launcher '));
-  defer(t, () => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
+  // Windows can hold a folder a moment after the processes in it end (antivirus scans of new programs, for one).
+  defer(t, () => { try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 }); } catch (error) { if (!['EBUSY', 'EPERM'].includes(error.code)) throw error; t.diagnostic(`left ${dir}: ${error.code}`); } });
   return dir;
 }
 
