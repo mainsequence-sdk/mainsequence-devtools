@@ -113,6 +113,23 @@ test('Windows: --prepare names the Node.js it chose and reads no input', async t
   assert.equal(result.stdout.trim(), `node ${process.execPath}`);
 });
 
+test('Windows: launchers started at the same moment all get ready, though cmd.exe draws them the same random names', async t => {
+  const dir = temporary(t), root = plugin(dir), env = environment(dir);
+  // A Node.js only mainsequence-run.ps1 finds (fnm's), so every launcher gets ready through it, as on a first start
+  // without Node.js, when Codex starts the MCP server and a prompt hook together.
+  const fnm = path.join(env.APPDATA, 'fnm', 'node-versions', `v${process.versions.node}`, 'installation');
+  fs.mkdirSync(fnm, { recursive: true });
+  try { fs.linkSync(process.execPath, path.join(fnm, 'node.exe')); } catch { fs.copyFileSync(process.execPath, path.join(fnm, 'node.exe')); }
+  const launcher = path.join(root, 'runtime', 'mainsequence-run.cmd');
+  const results = await Promise.all([0, 1, 2, 3].map(i => run(launcher, ['dist/entry.js', `launcher ${i}`], { env })));
+  for (const [i, result] of results.entries()) {
+    assert.doesNotMatch(result.stderr, /being used by another process/, `launcher ${i}`);
+    assert.equal(result.status, 3, `launcher ${i}: ${result.stderr}`);
+    assert.deepEqual(JSON.parse(result.stdout).args, [`launcher ${i}`]);
+  }
+  assert.deepEqual(fs.readdirSync(env.TEMP).filter(name => name.startsWith('mainsequence-run-')), [], 'each launcher removes its folder');
+});
+
 test('Windows: what needs PowerShell is quick in the few variables Codex gives an MCP server', async t => {
   const dir = temporary(t), root = plugin(dir);
   // Codex's list for MCP servers has no PSModulePath: Windows PowerShell then took 10 to 25 seconds to find a command's module.
