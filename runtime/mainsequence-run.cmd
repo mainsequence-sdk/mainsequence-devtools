@@ -11,6 +11,8 @@ rem The exit code is the entry point's, or 127 when nothing could be got ready (
 rem No parenthesized blocks: a path such as "C:\Program Files (x86)" would end one early.
 setlocal EnableExtensions DisableDelayedExpansion
 if "%~1"=="" goto usage
+rem This script's folder, read before shift: shift moves %0 too.
+set "ms_here=%~dp0"
 for %%I in ("%~dp0..") do set "ms_root=%%~fI"
 set "ms_entry=%~1"
 set "ms_entry=%ms_entry:/=\%"
@@ -46,11 +48,11 @@ if not errorlevel 1 goto node
 rem The program, when it is downloaded already; anything else is for mainsequence-run.ps1.
 :program
 if not defined APPDATA goto prepare
-if not exist "%~dp0program.txt" goto prepare
+if not exist "%ms_here%program.txt" goto prepare
 set "ms_program_name="
 set "ms_program_version="
-for /f "usebackq tokens=1,2" %%A in ("%~dp0program.txt") do if "%%A"=="name" if not defined ms_program_name set "ms_program_name=%%B"
-for /f "usebackq tokens=1,2" %%A in ("%~dp0program.txt") do if "%%A"=="version" if not defined ms_program_version set "ms_program_version=%%B"
+for /f "usebackq tokens=1,2" %%A in ("%ms_here%program.txt") do if "%%A"=="name" if not defined ms_program_name set "ms_program_name=%%B"
+for /f "usebackq tokens=1,2" %%A in ("%ms_here%program.txt") do if "%%A"=="version" if not defined ms_program_version set "ms_program_version=%%B"
 if not defined ms_program_name goto prepare
 if not defined ms_program_version goto prepare
 set "ms_arch=%PROCESSOR_ARCHITECTURE%"
@@ -77,7 +79,7 @@ rem Without PSModulePath, Windows PowerShell takes 10 to 25 seconds to find its 
 if not defined PSModulePath set "PSModulePath=%SystemRoot%\System32\WindowsPowerShell\v1.0\Modules"
 set "ms_choice_file=%TEMP%\mainsequence-run-%RANDOM%%RANDOM%%RANDOM%.txt"
 rem Standard input is the entry point's: the preparation is given none.
-"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%~dp0mainsequence-run.ps1" --prepare "%ms_entry%" <NUL >"%ms_choice_file%"
+"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%ms_here%mainsequence-run.ps1" --prepare "%ms_entry%" <NUL >"%ms_choice_file%"
 set "ms_status=%ERRORLEVEL%"
 set "ms_choice="
 if exist "%ms_choice_file%" set /p ms_choice=<"%ms_choice_file%"
