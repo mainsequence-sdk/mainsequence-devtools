@@ -394,9 +394,9 @@ export function openCredentialStore(options: {
     return isExecutable(SECURITY_PROGRAM) ? createMacOsKeychain(run) : null;
   }
   if (platform === 'linux') {
-    for (const directory of (env.PATH || '').split(path.delimiter)) {
+    for (const directory of (env.PATH || '').split(':')) {
       if (!directory) continue;
-      const candidate = path.join(directory, 'secret-tool');
+      const candidate = path.posix.join(directory, 'secret-tool');
       if (isExecutable(candidate)) return createSecretService(run, candidate);
     }
   }

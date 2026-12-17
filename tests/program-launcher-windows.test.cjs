@@ -17,9 +17,24 @@ const NAME = 'mainsequence-test', VERSION = '1.2.3', FOLDER = `${NAME}-v${VERSIO
 const system32 = path.join(process.env.SystemRoot, 'System32');
 const sha256 = file => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 
+/** Clean-ups run newest first, and all of them even when one fails (t.after runs oldest first and stops at a failure). */
+const cleanups = new WeakMap();
+function defer(t, cleanup) {
+  if (!cleanups.has(t)) {
+    const stack = [];
+    cleanups.set(t, stack);
+    t.after(async () => {
+      let failure;
+      for (const step of stack.reverse()) { try { await step(); } catch (error) { failure ??= error; } }
+      if (failure) throw failure;
+    });
+  }
+  cleanups.get(t).push(cleanup);
+}
+
 function temporary(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ms launcher '));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 }));
+  defer(t, () => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
   return dir;
 }
 
@@ -39,16 +54,24 @@ function environment(home, extra = {}) {
   return { SystemRoot: process.env.SystemRoot, PATH: system32, PATHEXT: process.env.PATHEXT, ComSpec: process.env.ComSpec, USERPROFILE: home, APPDATA: appData, LOCALAPPDATA: local, TEMP: temp, TMP: temp, PROCESSOR_ARCHITECTURE: process.env.PROCESSOR_ARCHITECTURE, ...extra };
 }
 
+/** Runs a launcher from the plugin's folder, as Codex starts a plugin's MCP server (cwd "."). */
 function run(file, args, { env, input = '' }) {
+  const cwd = path.dirname(path.dirname(file));
   return new Promise(resolve => {
     const child = file.endsWith('.cmd')
-      ? spawn(path.join(system32, 'cmd.exe'), ['/d', '/s', '/c', `"${[file, ...args].map(arg => `"${arg}"`).join(' ')}"`], { env, windowsVerbatimArguments: true })
-      : spawn(path.join(system32, 'WindowsPowerShell', 'v1.0', 'powershell.exe'), ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', file, ...args], { env });
+      ? spawn(path.join(system32, 'cmd.exe'), ['/d', '/s', '/c', `"${[file, ...args].map(arg => `"${arg}"`).join(' ')}"`], { cwd, env, windowsVerbatimArguments: true })
+      : spawn(path.join(system32, 'WindowsPowerShell', 'v1.0', 'powershell.exe'), ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', file, ...args], { cwd, env });
     let stdout = '', stderr = '';
     child.stdout.on('data', chunk => { stdout += chunk; }); child.stderr.on('data', chunk => { stderr += chunk; });
     child.on('close', status => resolve({ status, stdout, stderr }));
     child.stdin.end(input);
   });
+}
+
+/** Stops a process and waits until Windows has let go of its files. */
+async function stop(pid) {
+  try { process.kill(pid); } catch { return; }
+  for (let i = 0; i < 50; i++) { try { process.kill(pid, 0); } catch { return; } await new Promise(resolve => setTimeout(resolve, 100)); }
 }
 
 async function serve(t, dir) {
@@ -57,7 +80,7 @@ async function serve(t, dir) {
     if (fs.existsSync(file)) response.end(fs.readFileSync(file)); else { response.writeHead(404); response.end(); }
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-  t.after(() => server.close());
+  defer(t, () => new Promise(resolve => { server.closeAllConnections(); server.close(resolve); }));
   return `http://127.0.0.1:${server.address().port}`;
 }
 
@@ -130,11 +153,12 @@ if (!devtools.runProgramRole()) (async () => {
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stderr, new RegExp(`downloading MainSequence ${VERSION} for ${platform}`));
   const answer = JSON.parse(result.stdout);
+  // The worker runs from the downloaded program inside the test's folder: stop it before the folder goes.
+  defer(t, () => stop(answer.worker));
   // The folder as the host named it: Windows may give the temporary folder in its short form.
   assert.deepEqual({ ...answer, root: answer.root.toLowerCase(), worker: undefined, self: undefined },
     { name: 'entry', rest: ['extra'], input: 'stdin {"json":true}\n', program: true, info: { name: NAME, version: VERSION }, root: root.toLowerCase(), node: nodeVersion(platform), worker: undefined, self: undefined });
   assert.notEqual(answer.worker, answer.self, 'the HTTP worker is its own process');
-  t.after(() => { try { process.kill(answer.worker); } catch { /* idle already */ } });
   const installed = path.join(env.APPDATA, 'MainSequenceCLI', 'programs', FOLDER, `${NAME}.exe`);
   assert.equal(fs.existsSync(installed), true);
   // A second start finds the program and downloads nothing.

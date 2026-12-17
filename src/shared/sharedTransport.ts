@@ -114,7 +114,8 @@ export function createSharedTransport(options: { directory?: string } = {}) {
           : spawn(process.execPath, ['-'], { cwd: os.homedir(), detached: true, stdio: ['pipe', 'ignore', 'ignore'], env, windowsHide: true });
         if (!program) { worker.stdin!.on('error', () => {}); worker.stdin!.end(workerSource); }
         worker.on('error', () => {}); worker.unref();
-        for (let n = 0; n < 100 && !next; n++) {
+        // A worker starts in well under a second; many processes starting at once on a slow machine take longer.
+        for (const deadline = Date.now() + 10_000; !next && Date.now() < deadline;) {
           await new Promise(resolve => setTimeout(resolve, 30));
           try { next = await attempt(); } catch { /* startup, not an HTTP replay */ }
         }
