@@ -9,6 +9,7 @@ const { once } = require('node:events');
 const { createSharedTransport } = require('../dist');
 const token = seconds => 'eyJ.'+Buffer.from(JSON.stringify({exp:Math.floor(Date.now()/1000)+seconds})).toString('base64url')+'.fixture';
 
+// On Windows a killed worker's files can take a moment to go away: the folder's removal retries.
 async function fixture(t) {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'ms-http-test-'));
   const counts = new Map(), sockets = new Set();
@@ -28,7 +29,7 @@ async function fixture(t) {
   server.on('connection', socket => { sockets.add(socket); socket.once('close', () => sockets.delete(socket)); });
   server.listen(0, '127.0.0.1'); await once(server,'listening');
   const client = createSharedTransport({directory});
-  t.after(async () => { try { process.kill((await client.status()).pid); } catch {} client.close(); server.closeAllConnections(); server.close(); await fs.rm(directory,{recursive:true,force:true}); });
+  t.after(async () => { try { process.kill((await client.status()).pid); } catch {} client.close(); server.closeAllConnections(); server.close(); await fs.rm(directory,{recursive:true,force:true,maxRetries:20,retryDelay:100}); });
   return {directory,client,counts,sockets,url:'http://127.0.0.1:'+server.address().port};
 }
 
@@ -129,7 +130,7 @@ test('a listener that cannot prove it holds the token never receives a request',
   });
   impostor.listen(endpointOf(directory)); await once(impostor, 'listening');
   const client = createSharedTransport({ directory });
-  t.after(async () => { client.close(); impostor.close(); await fs.rm(directory, { recursive: true, force: true }); });
+  t.after(async () => { client.close(); impostor.close(); await fs.rm(directory, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); });
   await assert.rejects(client.fetch('http://127.0.0.1:9/api/v1/users/me/', { headers: { Authorization: 'Bearer secret-fixture' } }));
   assert.ok(received.length > 0, 'the client said hello');
   assert.ok(received.every(chunk => /"op":"hello"/.test(chunk) && !chunk.includes('secret-fixture') && !chunk.includes('"op":"auth"')), received.join(''));
