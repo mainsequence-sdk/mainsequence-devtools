@@ -184,21 +184,53 @@ function responseFor(value: WireResponse, request: WireRequest): WireResponse {
   return { ...value, body: Buffer.from(JSON.stringify({ ...response, id: body.id })).toString('base64') };
 }
 
+/** A worker listens moments after it writes its lock; until then a live owner may not answer yet. */
+const STARTING_MS = 5_000;
+/** Whether anything listens where the worker would. A listener slow to accept is still there. */
+function answering(socketPath: string): Promise<boolean> {
+  return new Promise(resolve => {
+    const probe = net.createConnection(socketPath);
+    const finish = (value: boolean) => { clearTimeout(timer); probe.destroy(); resolve(value); };
+    const timer = setTimeout(() => finish(true), 2000);
+    probe.once('connect', () => finish(true));
+    probe.once('error', () => finish(false));
+  });
+}
+type LockFound = { written: number; text: string };
+/** The lock as found: when it was written and what it says. */
+function readLock(lock: string): LockFound | undefined {
+  try { return { written: fs.statSync(lock).mtimeMs, text: fs.readFileSync(lock, 'utf8') }; } catch { return undefined; }
+}
+/** Whether the lock still names a live worker. Its pid alone does not say: a worker killed with its
+ * host (closing a chat can end the whole process tree) leaves its lock, and Windows soon gives that pid
+ * to another process. Trusting the pid, every later worker took such a lock for live and quit, and
+ * every request failed until the folder was removed. A lock whose pid runs is live while it is new (its worker is
+ * starting) or while a worker answers; so is an unreadable one (its writer may still be writing). */
+async function ownerAlive(found: LockFound, socketPath: string): Promise<boolean> {
+  try { process.kill(JSON.parse(found.text).pid, 0); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code === 'ESRCH') return false; }
+  return Date.now() - found.written < STARTING_MS || answering(socketPath);
+}
+
 async function runWorker(directory: string) {
   privateDirectory(directory);
   const lock = path.join(directory, 'owner.json'), socketPath = endpoint(directory);
   try { fs.writeFileSync(lock, JSON.stringify({ pid: process.pid }), { flag: 'wx', mode: 0o600 }); }
-  catch {
-    try { const owner = JSON.parse(fs.readFileSync(lock, 'utf8')); process.kill(owner.pid, 0); return; }
-    catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ESRCH') return;
-      // Serialize stale recovery too; never unlink another contender's new lock.
-      const recovery = path.join(directory, 'recover.lock');
-      let fd: number; try { fd = fs.openSync(recovery, 'wx', 0o600); } catch { return; }
-      try { const owner = JSON.parse(fs.readFileSync(lock, 'utf8')); try { process.kill(owner.pid, 0); return; } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ESRCH') return; } fs.unlinkSync(lock); }
-      finally { fs.closeSync(fd); fs.unlinkSync(recovery); }
-      return runWorker(directory);
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') return;
+    const found = readLock(lock);
+    if (found && await ownerAlive(found, socketPath)) return;
+    // Serialize stale recovery too, and keep it short: remove only the lock found stale above,
+    // never another contender's new one.
+    const recovery = path.join(directory, 'recover.lock');
+    let fd: number; try { fd = fs.openSync(recovery, 'wx', 0o600); } catch { return; }
+    try {
+      const now = readLock(lock);
+      if (now && (now.written !== found?.written || now.text !== found?.text)) return;
+      if (now) try { fs.unlinkSync(lock); } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e; }
     }
+    finally { fs.closeSync(fd); fs.unlinkSync(recovery); }
+    return runWorker(directory);
   }
   const httpAgent = new http.Agent({ keepAlive: true, maxSockets: 2, maxTotalSockets: 8, maxFreeSockets: 2 });
   const httpsAgent = new https.Agent({ keepAlive: true, maxSockets: 2, maxTotalSockets: 8, maxFreeSockets: 2 });
