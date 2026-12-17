@@ -1,7 +1,7 @@
 // Extracted from ms-vscode-extension/src/api.ts and authSession.ts (0.1.45).
 // Host-independent machine mode; the VS Code legacy fallback stays with that host.
 import * as crypto from 'crypto';
-import { describeSeconds, failureReason, readMcpResponse } from './mcpTransport';
+import { describeSeconds, failedResponse, failureReason, readMcpResponse, responseProblem } from './mcpTransport';
 import * as http from 'http';
 import { normalizeBackendUrl } from './config';
 import { clearSession, CredentialStore, ForeignEntryError, MachineSession, openCredentialStore, readSession, saveSession } from './machineSession';
@@ -194,8 +194,13 @@ export class MachineSessionService implements SessionService {
       if (response.status === 401) throw new ToolingError('AUTH_REJECTED', 'The backend rejected the selected credentials.');
       // 401 is the backend's answer for an expired, revoked or unknown login; 403 is a permission
       // the account lacks, which no renewal or sign-in changes.
-      if (response.status === 403) throw new ToolingError('FORBIDDEN', `The backend ${backend} denied ${method} ${apiPath} (HTTP 403): the signed-in account does not have permission for it.`);
-      if (!response.ok) throw new ToolingError('API_ERROR', `The backend ${backend} returned HTTP ${response.status} for ${method} ${apiPath}.`);
+      if (response.status === 403) {
+        const problem = await responseProblem(response);
+        throw new ToolingError('FORBIDDEN', problem.text ? failedResponse(problem, `The backend ${backend}`, 'answered HTTP 403', `${method} ${apiPath}`)
+          : `The backend ${backend} denied ${method} ${apiPath} (HTTP 403): the signed-in account does not have permission for it.`);
+      }
+      // The backend's own title and detail say why ("Cloud tenancy required: …"); the status alone does not.
+      if (!response.ok) throw new ToolingError('API_ERROR', failedResponse(await responseProblem(response), `The backend ${backend}`, `returned HTTP ${response.status}`, `${method} ${apiPath}`));
       if (apiPath === '/mcp') return await readMcpResponse(response, body as Record<string, unknown>, 'platform MCP ' + backend) as T;
       if (response.status === 204) return undefined as T;
       try { return await response.json() as T; } catch { throw new ToolingError('API_ERROR', 'The backend returned an invalid JSON response.'); }

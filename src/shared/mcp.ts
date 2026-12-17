@@ -3,7 +3,7 @@ import * as path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { ActionResult, SessionService, ToolingError } from './models';
 import { requireBackend } from './session';
-import { McpTransport, sendProjectMcp } from './mcpTransport';
+import { McpTransport, sendProjectMcp, toolProblem } from './mcpTransport';
 import { mainSequenceStateDirectory } from './stateDirectory';
 import { DEFAULT_PROJECT_REQUEST_TIMEOUT_MS, projectToolTimeoutMs } from './projectTools';
 import { codeRepositoryBranchFromResponse } from './repositoryModels';
@@ -307,7 +307,10 @@ export class McpConnections {
         const query = async (offset: number, limit: number) => {
           const output = await client.request('tools/call', { name: 'resource_release.mcp_endpoints',
             arguments: { ...(request.search !== undefined ? { search: request.search } : {}), limit, offset } });
-          if (output?.isError) throw new ToolingError('API_ERROR', 'Platform MCP could not list available project endpoints.');
+          if (output?.isError) {
+            const problem = toolProblem(output);
+            throw new ToolingError('API_ERROR', (problem.text ? problem.text + ' ' : '') + `Platform MCP could not list available project endpoints${problem.code ? ` (${problem.code})` : ''}.`);
+          }
           const page = output?.structuredContent;
           if (!Number.isInteger(page?.count) || page.count < 0 || !Array.isArray(page?.results)) throw new ToolingError('API_ERROR', 'Platform MCP returned an invalid directory.');
           return { count: page.count, results: page.results.map((row: unknown) => connection(backend, row)) as Connection[] };
