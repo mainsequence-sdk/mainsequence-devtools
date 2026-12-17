@@ -74,14 +74,24 @@ call :try "%MAINSEQUENCE_NODE%"
 if not errorlevel 1 goto node
 rem mainsequence-run.ps1 says why this Node.js is refused.
 
+rem mainsequence-run.ps1 writes its choice into a folder this launcher makes for itself. cmd.exe seeds RANDOM
+rem from the clock's second, so launchers started in the same second (Codex's MCP server and a prompt hook on
+rem a first start) draw the same names: mkdir fails where the folder is already there, and the launcher draws
+rem again, so no two of them share one. A shared file failed all but one with "The process cannot access the
+rem file because it is being used by another process".
 :prepare
-set "ms_choice_file=%TEMP%\mainsequence-run-%RANDOM%%RANDOM%%RANDOM%.txt"
+set "ms_tries=0"
+:claim
+set /a ms_tries+=1
+if %ms_tries% GTR 100 goto no_temp
+set "ms_work=%TEMP%\mainsequence-run-%RANDOM%%RANDOM%%RANDOM%"
+mkdir "%ms_work%" >NUL 2>&1 || goto claim
 rem Standard input is the entry point's: the preparation is given none.
-"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%ms_here%mainsequence-run.ps1" --prepare "%ms_entry%" <NUL >"%ms_choice_file%"
+"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%ms_here%mainsequence-run.ps1" --prepare "%ms_entry%" <NUL >"%ms_work%\choice.txt"
 set "ms_status=%ERRORLEVEL%"
 set "ms_choice="
-if exist "%ms_choice_file%" set /p ms_choice=<"%ms_choice_file%"
-del /q "%ms_choice_file%" >NUL 2>&1
+if exist "%ms_work%\choice.txt" set /p ms_choice=<"%ms_work%\choice.txt"
+rmdir /s /q "%ms_work%" >NUL 2>&1
 if not "%ms_status%"=="0" exit /b 127
 if not defined ms_choice exit /b 127
 set "ms_node=%ms_choice:~5%"
@@ -107,6 +117,10 @@ if "%ms_node:~0,1%"=="\" exit /b 1
 if not exist "%~1" exit /b 1
 "%~1" -e "%ms_check%" <NUL >NUL 2>&1
 exit /b
+
+:no_temp
+echo MainSequence: could not make a folder in TEMP to get MainSequence ready. 1>&2
+exit /b 127
 
 :usage
 echo MainSequence: usage: mainsequence-run.cmd ^<entry.js^> [args...] 1>&2
