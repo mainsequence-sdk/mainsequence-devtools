@@ -75,8 +75,6 @@ if not errorlevel 1 goto node
 rem mainsequence-run.ps1 says why this Node.js is refused.
 
 :prepare
-rem Without PSModulePath, Windows PowerShell takes 10 to 25 seconds to find its own commands.
-if not defined PSModulePath set "PSModulePath=%SystemRoot%\System32\WindowsPowerShell\v1.0\Modules"
 set "ms_choice_file=%TEMP%\mainsequence-run-%RANDOM%%RANDOM%%RANDOM%.txt"
 rem Standard input is the entry point's: the preparation is given none.
 "%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%ms_here%mainsequence-run.ps1" --prepare "%ms_entry%" <NUL >"%ms_choice_file%"

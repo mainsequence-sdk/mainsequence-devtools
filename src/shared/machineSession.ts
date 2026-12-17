@@ -70,16 +70,15 @@ type ProgramResult = { status: number | null; stdout: string; stderr: string; er
 export type ProgramRunner = (
   program: string,
   args: string[],
-  options: { input?: string; encoding: 'utf8'; timeout: number; windowsHide: boolean; env?: NodeJS.ProcessEnv }
+  options: { input?: string; encoding: 'utf8'; timeout: number; windowsHide: boolean }
 ) => ProgramResult;
 
-function runProgram(run: ProgramRunner, program: string, args: string[], input?: string, env?: NodeJS.ProcessEnv): ProgramResult {
+function runProgram(run: ProgramRunner, program: string, args: string[], input?: string): ProgramResult {
   const result = run(program, args, {
     input: input ?? '',
     encoding: 'utf8',
     timeout: STORE_TIMEOUT_MS,
-    windowsHide: true,
-    ...(env ? { env } : {})
+    windowsHide: true
   });
   if (result.error) {
     throw new CredentialStoreError(
@@ -229,6 +228,9 @@ const WINDOWS_SECRET_LIMIT = 2560;
 // stdout, both JSON with secrets in base64, so no console code page touches them.
 const WINDOWS_CREDENTIAL_SCRIPT = String.raw`
 $ErrorActionPreference = 'Stop'
+# Imported by path: finding a command's module instead takes 10 to 25 seconds in the few variables some
+# hosts give a plugin (Codex's MCP servers have no PSModulePath), past this store's time limit.
+Import-Module "$PSHOME\Modules\Microsoft.PowerShell.Utility\Microsoft.PowerShell.Utility.psd1"
 Add-Type -Language CSharp -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
@@ -315,12 +317,6 @@ try {
 `;
 
 /** The PowerShell every supported Windows has, by its full path so that PATH cannot replace it. */
-/** The environment Windows PowerShell gets: without PSModulePath, which some hosts leave out of the
- * environment they start a plugin with, it takes 10 to 25 seconds to find its own commands. */
-export function windowsPowerShellEnvironment(powershell: string, env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  return env.PSModulePath ? env : { ...env, PSModulePath: path.win32.join(path.win32.dirname(powershell), 'Modules') };
-}
-
 export function windowsPowerShell(env: Record<string, string | undefined>): string {
   const root = env.SystemRoot || env.SYSTEMROOT || env.windir || 'C:\\Windows';
   return path.win32.join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
@@ -337,8 +333,7 @@ function createWindowsCredentialManager(run: ProgramRunner, powershell: string):
       powershell,
       // Encoded, as Windows PowerShell rewrites the quotes of a script given in -Command.
       ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', Buffer.from(WINDOWS_CREDENTIAL_SCRIPT, 'utf16le').toString('base64')],
-      JSON.stringify(request),
-      windowsPowerShellEnvironment(powershell, process.env)
+      JSON.stringify(request)
     );
     let answer: { secret?: string; removed?: boolean; error?: string } | undefined;
     try {

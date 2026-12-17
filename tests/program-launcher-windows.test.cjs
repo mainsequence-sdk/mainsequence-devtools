@@ -52,8 +52,7 @@ function plugin(dir) {
 function environment(home, extra = {}) {
   const appData = path.join(home, 'AppData', 'Roaming'), local = path.join(home, 'AppData', 'Local'), temp = path.join(local, 'Temp');
   for (const folder of [appData, temp]) fs.mkdirSync(folder, { recursive: true });
-  // PSModulePath as the Claude Desktop pane gives it: Windows PowerShell runs a script slowly without one.
-  return { SystemRoot: process.env.SystemRoot, PATH: system32, PSModulePath: path.join(system32, 'WindowsPowerShell', 'v1.0', 'Modules'), PATHEXT: process.env.PATHEXT, ComSpec: process.env.ComSpec, USERPROFILE: home, APPDATA: appData, LOCALAPPDATA: local, TEMP: temp, TMP: temp, PROCESSOR_ARCHITECTURE: process.env.PROCESSOR_ARCHITECTURE, ...extra };
+  return { SystemRoot: process.env.SystemRoot, PATH: system32, PATHEXT: process.env.PATHEXT, ComSpec: process.env.ComSpec, USERPROFILE: home, APPDATA: appData, LOCALAPPDATA: local, TEMP: temp, TMP: temp, PROCESSOR_ARCHITECTURE: process.env.PROCESSOR_ARCHITECTURE, ...extra };
 }
 
 /** Runs a launcher from the plugin's folder, as Codex starts a plugin's MCP server (cwd "."). */
@@ -116,7 +115,7 @@ test('Windows: --prepare names the Node.js it chose and reads no input', async t
 
 test('Windows: what needs PowerShell is quick in the few variables Codex gives an MCP server', async t => {
   const dir = temporary(t), root = plugin(dir);
-  // Codex's list for MCP servers has no PSModulePath, without which Windows PowerShell took 10 to 25 seconds to run a script.
+  // Codex's list for MCP servers has no PSModulePath: Windows PowerShell then took 10 to 25 seconds to find a command's module.
   const keep = ['PATH', 'PATHEXT', 'SHELL', 'COMSPEC', 'SYSTEMROOT', 'WINDIR', 'SYSTEMDRIVE', 'USERNAME', 'USERDOMAIN', 'USERPROFILE', 'HOMEDRIVE', 'HOMEPATH', 'PROGRAMFILES', 'PROGRAMFILES(X86)', 'PROGRAMW6432', 'PROGRAMDATA', 'LOCALAPPDATA', 'APPDATA', 'TEMP', 'TMP', 'TMPDIR', 'POWERSHELL', 'PWSH'];
   // A Node.js that is refused: mainsequence-run.ps1 explains it.
   const env = { ...Object.fromEntries(Object.entries(process.env).filter(([key]) => keep.includes(key.toUpperCase()))), MAINSEQUENCE_NODE: path.join(system32, 'whoami.exe') };

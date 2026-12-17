@@ -1,7 +1,5 @@
 # Gets a MainSequence plugin's entry point ready on Windows, so nobody has to install Node.js first.
 #   powershell -NoProfile -ExecutionPolicy Bypass -File mainsequence-run.ps1 --prepare <entry.js>
-# Start it with PSModulePath set: without it Windows PowerShell takes 10 to 25 seconds to run a script
-# (Codex leaves it out of an MCP server's environment). mainsequence-run.cmd sets it.
 # prints "node <path>" or "program <path>". runtime\mainsequence-run.cmd runs the entry point on it:
 # Windows PowerShell re-encodes what a program it starts writes, cmd.exe passes it through.
 # The plugin is the folder above this script's. What runs, in order, as in mainsequence-run.sh:
@@ -13,6 +11,10 @@
 #    MAINSEQUENCE_PROGRAM_MIRROR) and kept only if the hash matches and it runs.
 # Messages go to stderr; the choice is the only line on stdout. Standard input is never read.
 $ErrorActionPreference = 'Stop'
+# Windows PowerShell's modules, imported by path: finding a command's module instead takes 10 to 25 seconds
+# in the few variables some hosts give a plugin (Codex's MCP servers have no PSModulePath).
+Import-Module "$PSHOME\Modules\Microsoft.PowerShell.Utility\Microsoft.PowerShell.Utility.psd1"
+Import-Module "$PSHOME\Modules\Microsoft.PowerShell.Management\Microsoft.PowerShell.Management.psd1"
 # Invoke-WebRequest's progress display slows a download many times over.
 $ProgressPreference = 'SilentlyContinue'
 $MinMajor = 22

@@ -260,7 +260,7 @@ function fakeCredentialManager({ answer } = {}) {
     const script = Buffer.from(args[args.indexOf('-EncodedCommand') + 1], 'base64').toString('utf16le');
     assert.match(script, /CredReadW/);
     assert.equal(args.includes('-NoProfile'), true);
-    assert.ok(options.env.PSModulePath, 'PowerShell is given its module path, or it spends seconds finding its commands');
+    assert.match(script, /Import-Module "\$PSHOME\\Modules\\Microsoft\.PowerShell\.Utility\\/, 'imported by path: finding it takes PowerShell seconds');
     const request = JSON.parse(options.input);
     calls.push(request);
     if (answer) return answer;
@@ -341,6 +341,14 @@ test('Windows: the real Credential Manager round-trips with the Python keyring l
     assert.equal(python(`sys.stdout.write(k.get_password(${JSON.stringify(service)}, 'second'))`), '{"access":"two"}');
     assert.equal(python(`sys.stdout.write(k.get_password(${JSON.stringify(service)}, 'third'))`), '{"access":"three"}');
     assert.equal(store.read(service, 'missing'), null);
+    // In the few variables Codex gives an MCP server (no PSModulePath) a read stays well inside the store's time limit.
+    const keep = ['PATH', 'PATHEXT', 'SHELL', 'COMSPEC', 'SYSTEMROOT', 'WINDIR', 'SYSTEMDRIVE', 'USERNAME', 'USERDOMAIN', 'USERPROFILE', 'HOMEDRIVE', 'HOMEPATH', 'PROGRAMFILES', 'PROGRAMFILES(X86)', 'PROGRAMW6432', 'PROGRAMDATA', 'LOCALAPPDATA', 'APPDATA', 'TEMP', 'TMP', 'TMPDIR', 'POWERSHELL', 'PWSH'];
+    const codexEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => keep.includes(key.toUpperCase())));
+    const codexStore = openCredentialStore({ run: (program, args, options) => spawnSync(program, args, { ...options, env: codexEnv }) });
+    codexStore.read(service, 'third');
+    const start = Date.now();
+    assert.equal(codexStore.read(service, 'third'), '{"access":"three"}');
+    assert.ok(Date.now() - start < 5000, `a read took ${Date.now() - start} ms`);
     assert.equal(store.remove(service, 'third'), true);
     assert.equal(python(`sys.stdout.write(str(k.get_password(${JSON.stringify(service)}, 'third')))`), 'None');
   } finally {
