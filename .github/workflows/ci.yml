@@ -62,7 +62,8 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm run build
       - name: Credential Manager, shared transport, launcher and a real program
-        run: node --test tests/machine-session.test.cjs tests/shared-transport.test.cjs tests/program-launcher-windows.test.cjs
+        run: node --test --test-timeout=240000 --test-reporter=spec tests/machine-session.test.cjs tests/shared-transport.test.cjs tests/program-launcher-windows.test.cjs
+        timeout-minutes: 25
         env:
           MAINSEQUENCE_TEST_WINDOWS_CREDENTIALS: '1'
           MAINSEQUENCE_TEST_PROGRAM_BUILD: '1'
