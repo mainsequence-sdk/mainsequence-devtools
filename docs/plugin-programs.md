@@ -48,9 +48,9 @@ belong to the entry point, because plugin workers and MCP servers talk over them
 `@dev-mainsequence/devtools/program/build.cjs` builds the program for the machine it runs on:
 
 1. bundles the plugin's program entry into one file with esbuild;
-2. injects it into the official Node.js build pinned in `build.cjs` (checked against its
-   SHA-256) as a [single executable application](https://nodejs.org/api/single-executable-applications.html)
-   with postject, and signs it ad hoc on macOS;
+2. builds it into the official Node.js pinned in `build.cjs` (checked against its SHA-256)
+   as a [single executable application](https://nodejs.org/api/single-executable-applications.html),
+   with that Node.js's own `--build-sea`, and signs it ad hoc on macOS;
 3. runs it once with no Node.js on `PATH`;
 4. packs `<name>-v<version>-<platform>.tar.xz` and `.tar.gz`.
 
@@ -65,6 +65,7 @@ launcher's version check. Code that reads the plugin's files uses `pluginRoot()`
 ## Moving to a newer Node.js
 
 Change `NODE_VERSION` and the four hashes in `program/build.cjs` to the values in that release's
-`SHASUMS256.txt`. `tests/program-launcher.test.cjs` covers the launcher; run it with
+`SHASUMS256.txt`. Stay on an LTS line that has `--build-sea` (Node.js 26 and later): injecting
+the program with postject breaks Intel Mac builds, which then fail to start. `tests/program-launcher.test.cjs` covers the launcher; run it with
 `MAINSEQUENCE_TEST_PROGRAM_BUILD=1` to build a real program on this machine and run it through
 the launcher.

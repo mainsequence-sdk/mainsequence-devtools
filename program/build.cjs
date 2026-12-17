@@ -1,5 +1,5 @@
 // Builds a MainSequence program for this machine: a plugin's code bundled into one file (esbuild) and
-// injected into the official Node.js build as a single executable application (postject). Each plugin's
+// built into the official Node.js as a single executable application by Node.js itself (--build-sea). Each plugin's
 // release workflow runs it on every platform's own runner, then pins the archives' SHA-256 in the plugin
 // (programManifest), which runtime/mainsequence-run.sh checks before it runs a downloaded program.
 'use strict';
@@ -10,17 +10,18 @@ const https = require('node:https');
 const crypto = require('node:crypto');
 const { spawnSync } = require('node:child_process');
 
-const NODE_VERSION = 'v24.24.0';
-// SHA-256 of each official archive, from https://nodejs.org/dist/v24.24.0/SHASUMS256.txt.
+// An LTS line whose Node.js builds the program itself. Injecting with postject instead breaks the
+// thread-local storage of Intel Mac builds, which then fail to start.
+const NODE_VERSION = 'v26.15.0';
+// SHA-256 of each official archive, from https://nodejs.org/dist/v26.15.0/SHASUMS256.txt.
 const NODE_SHA256 = {
-  'darwin-arm64': 'a729e07b7a04780eaf657544ab0a6d6c25a64a06f835cbc4caf50d9fe4126e14',
-  'darwin-x64': '584e8ea7a28ae61bd74d550c23883026b6febf7c0def35588a0ff62128875272',
-  'linux-x64': 'dde10a3a9dc4b3a942ecd0aef322dd9ed3ad869eebe7988cfba8101efd6ea937',
-  'linux-arm64': 'b6f6681e3560e4d61ffbcd6686e25640624276f4b6b28015647bbeee0fb9a5a8',
+  'darwin-arm64': '6de622de10ad1bd66a25d6d5d9cef09aafc9b9985a79e83dfa0d52f0c93be406',
+  'darwin-x64': '4cb7bb2d4757f21159359588d340a77df31c6055af4948e0891de910474f7f06',
+  'linux-x64': 'a531f5c08156828506cb0db029ef0ed4c4411482a2961763bcb1408ff2dbc0c0',
+  'linux-arm64': '7fee839b2ac4e5f1ed4cf56c2e484b317e9ca8e06b7829fa10ba465a98251e67',
 };
 const PLATFORMS = Object.keys(NODE_SHA256);
 const ARCHIVES = ['tar.xz', 'tar.gz'];
-const FUSE = 'NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2';
 
 function currentPlatform() {
   const platform = `${process.platform}-${process.arch}`;
@@ -63,26 +64,25 @@ async function officialNode(platform, cache) {
 /**
  * Builds `<name>-v<version>-<platform>.tar.xz` and `.tar.gz` in `outDir`, each holding
  * `<name>-v<version>-<platform>/<name>`. `entry` is the plugin's compiled program entry, which calls
- * runProgramRole() first. `esbuild` is the esbuild module and `postject` the path to postject's CLI,
- * both the plugin's build dependencies. The program is run once with no Node.js on PATH before it is packed.
+ * runProgramRole() first. `esbuild` is the esbuild module, the plugin's build dependency. The program is
+ * run once with no Node.js on PATH before it is packed.
  */
-async function buildProgram({ name, version, entry, outDir, esbuild, postject, cache = path.join(os.tmpdir(), 'mainsequence-program-node') }) {
+async function buildProgram({ name, version, entry, outDir, esbuild, cache = path.join(os.tmpdir(), 'mainsequence-program-node') }) {
   if (!/^[a-z0-9-]+$/.test(name) || !/^[0-9a-z.-]+$/.test(version)) throw new Error('A program needs a lowercase name and a version.');
   const platform = currentPlatform(), darwin = platform.startsWith('darwin');
   const node = await officialNode(platform, cache);
   const work = fs.mkdtempSync(path.join(os.tmpdir(), `${name}-`));
   try {
-    const bundle = path.join(work, 'program.cjs'), blob = path.join(work, 'program.blob');
-    await esbuild.build({ entryPoints: [entry], bundle: true, platform: 'node', target: 'node24', format: 'cjs', outfile: bundle, logLevel: 'warning',
+    const bundle = path.join(work, 'program.cjs');
+    await esbuild.build({ entryPoints: [entry], bundle: true, platform: 'node', target: 'node26', format: 'cjs', outfile: bundle, logLevel: 'warning',
       banner: { js: `globalThis.__MAINSEQUENCE_PROGRAM__ = ${JSON.stringify({ name, version })};` } });
-    fs.writeFileSync(path.join(work, 'sea.json'), JSON.stringify({ main: bundle, output: blob, disableExperimentalSEAWarning: true, useCodeCache: false, useSnapshot: false }));
-    run(node, ['--experimental-sea-config', path.join(work, 'sea.json')], { cwd: work });
     const folder = `${name}-v${version}-${platform}`, exe = path.join(work, folder, name);
-    fs.mkdirSync(path.dirname(exe)); fs.copyFileSync(node, exe); fs.chmodSync(exe, 0o755);
-    if (darwin) run('codesign', ['--remove-signature', exe]);
-    run(process.execPath, [postject, exe, 'NODE_SEA_BLOB', blob, '--sentinel-fuse', FUSE, ...(darwin ? ['--macho-segment-name', 'NODE_SEA'] : [])]);
+    fs.mkdirSync(path.dirname(exe));
+    fs.writeFileSync(path.join(work, 'sea.json'), JSON.stringify({ main: bundle, output: exe, executable: node, disableExperimentalSEAWarning: true, useCodeCache: false, useSnapshot: false }));
+    run(node, ['--build-sea', path.join(work, 'sea.json')], { cwd: work });
+    fs.chmodSync(exe, 0o755);
     // macOS runs only signed code on Apple silicon: an ad hoc signature, as downloads by curl carry no quarantine.
-    if (darwin) run('codesign', ['--sign', '-', exe]);
+    if (darwin) run('codesign', ['--sign', '-', '--force', exe]);
     const home = path.join(work, 'home'); fs.mkdirSync(home);
     const printed = run(exe, ['--mainsequence-version'], { env: { PATH: '/usr/bin:/bin', HOME: home } }).trim();
     if (printed !== version) throw new Error(`The ${platform} program printed "${printed}" as its version, not ${version}.`);

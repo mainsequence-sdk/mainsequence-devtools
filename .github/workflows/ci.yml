@@ -19,8 +19,23 @@ jobs:
       - run: node scripts/check-release.cjs
       - run: npm pack --ignore-scripts --pack-destination artifacts
       - run: npm run verify:package
-      # A real plugin program, built the way the plugins' releases build theirs on this platform, then
-      # downloaded and run through the launcher with no Node.js (tests/program-launcher.test.cjs).
+  # A real plugin program on every runner the plugins' releases build on, downloaded and run through
+  # the launcher with no Node.js (tests/program-launcher.test.cjs).
+  program:
+    name: Program (${{ matrix.runner }})
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-26, macos-26-intel, ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm run build
       - name: Build and run a program on this platform
         run: node --test --test-name-pattern='real program' tests/program-launcher.test.cjs
         env:

@@ -191,7 +191,7 @@ if (!devtools.runProgramRole()) (async () => {
 })();
 `);
   const out = path.join(dir, 'release');
-  const built = await buildProgram({ name: NAME, version: VERSION, entry, outDir: out, esbuild: require('esbuild'), postject: require.resolve('postject/dist/cli.js') });
+  const built = await buildProgram({ name: NAME, version: VERSION, entry, outDir: out, esbuild: require('esbuild') });
   assert.deepEqual(Object.keys(built.archives).sort(), [`${platform}.tar.gz`, `${platform}.tar.xz`]);
   // Every platform's archive is pinned by the release; this machine's stands in for the others here.
   for (const other of require('../program/build.cjs').PLATFORMS.filter(p => p !== platform)) for (const ext of ['tar.xz', 'tar.gz']) fs.copyFileSync(path.join(out, `${FOLDER}.${ext}`), path.join(out, `${NAME}-v${VERSION}-${other}.${ext}`));
