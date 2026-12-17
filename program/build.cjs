@@ -9,6 +9,7 @@ const path = require('node:path');
 const https = require('node:https');
 const crypto = require('node:crypto');
 const { spawnSync } = require('node:child_process');
+const { pipeline } = require('node:stream');
 
 // The official Node.js each platform's program is built on, with the SHA-256 of its archive from
 // https://nodejs.org/dist/<version>/SHASUMS256.txt. Both are LTS lines.
@@ -53,17 +54,31 @@ function run(command, args, options = {}) {
   return result.stdout;
 }
 
-function download(url, file) {
+// A server can keep a connection open and stop sending. A download silent this long is dropped and tried
+// again, so a build fails with a reason instead of waiting forever.
+const STALL_MS = 60_000, DOWNLOAD_ATTEMPTS = 3;
+
+function downloadOnce(url, file, { get, stallMs }) {
   return new Promise((resolve, reject) => {
-    https.get(url, response => {
+    const request = get(url, response => {
       if (response.statusCode >= 300 && response.statusCode < 400 && response.headers.location) {
-        response.resume(); download(new URL(response.headers.location, url).href, file).then(resolve, reject); return;
+        response.resume(); downloadOnce(new URL(response.headers.location, url).href, file, { get, stallMs }).then(resolve, reject); return;
       }
       if (response.statusCode !== 200) { response.resume(); reject(new Error(`${url}: HTTP ${response.statusCode}`)); return; }
-      const out = fs.createWriteStream(file);
-      response.pipe(out); out.on('finish', () => out.close(resolve)); out.on('error', reject);
-    }).on('error', reject);
+      pipeline(response, fs.createWriteStream(file), error => error ? reject(error) : resolve());
+    });
+    // Rejected first, so the reason is the silence and not the aborted response it leads to.
+    request.setTimeout(stallMs, () => { reject(new Error(`${url} sent nothing for ${stallMs / 1000} s`)); request.destroy(); });
+    request.on('error', reject);
   });
+}
+
+/** Downloads `url` to `file`. `get` and `stallMs` are for tests. */
+async function download(url, file, { get = https.get, stallMs = STALL_MS } = {}) {
+  for (let attempt = 1; ; attempt++) {
+    try { return await downloadOnce(url, file, { get, stallMs }); }
+    catch (error) { if (attempt >= DOWNLOAD_ATTEMPTS) throw new Error(`${error.message}; tried ${attempt} times.`, { cause: error }); }
+  }
 }
 
 const sha256 = file => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
@@ -158,4 +173,4 @@ function programManifest({ name, version, url, dir }) {
 /** The Node.js version a platform's program runs on. */
 const nodeVersion = platform => NODE[platform].version;
 
-module.exports = { PLATFORMS, ARCHIVES, archivesFor, programFile, currentPlatform, nodeVersion, unexpectedLibraries, buildProgram, programManifest };
+module.exports = { PLATFORMS, ARCHIVES, archivesFor, programFile, currentPlatform, nodeVersion, unexpectedLibraries, download, buildProgram, programManifest };
