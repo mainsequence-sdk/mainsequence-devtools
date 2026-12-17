@@ -260,6 +260,7 @@ function fakeCredentialManager({ answer } = {}) {
     const script = Buffer.from(args[args.indexOf('-EncodedCommand') + 1], 'base64').toString('utf16le');
     assert.match(script, /CredReadW/);
     assert.equal(args.includes('-NoProfile'), true);
+    assert.ok(options.env.PSModulePath, 'PowerShell is given its module path, or it spends seconds finding its commands');
     const request = JSON.parse(options.input);
     calls.push(request);
     if (answer) return answer;

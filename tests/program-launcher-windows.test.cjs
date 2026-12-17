@@ -85,12 +85,25 @@ async function serve(t, dir) {
   return `http://127.0.0.1:${server.address().port}`;
 }
 
-test('Windows: runs the entry point on MAINSEQUENCE_NODE and leaves stdin, stdout, arguments and the exit code to it', async t => {
+/** Takes mainsequence-run.ps1 away: what runs then never started Windows PowerShell, which takes seconds. */
+const withoutPowerShell = root => fs.rmSync(path.join(root, 'runtime', 'mainsequence-run.ps1'));
+
+test('Windows: runs the entry point on MAINSEQUENCE_NODE, without PowerShell, and leaves stdin, stdout, arguments and the exit code to it', async t => {
   const dir = temporary(t), root = plugin(dir);
+  withoutPowerShell(root);
   const result = await run(path.join(root, 'runtime', 'mainsequence-run.cmd'), ['dist/entry.js', 'one', 'two words'], { env: environment(dir, { MAINSEQUENCE_NODE: process.execPath }), input: 'line one\nline two {"json":true}\n' });
   assert.equal(result.status, 3, result.stderr);
   const answer = JSON.parse(result.stdout);
   assert.deepEqual({ ...answer, root: answer.root.toLowerCase() }, { args: ['one', 'two words'], root: root.toLowerCase(), input: 'line one\nline two {"json":true}\n' });
+});
+
+test('Windows: runs the entry point on a Node.js 22 or newer on PATH, without PowerShell', async t => {
+  const dir = temporary(t), root = plugin(dir);
+  withoutPowerShell(root);
+  const env = environment(dir); env.PATH = `${path.dirname(process.execPath)};${system32}`;
+  const result = await run(path.join(root, 'runtime', 'mainsequence-run.cmd'), ['dist/entry.js'], { env });
+  assert.equal(result.status, 3, result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout).args, []);
 });
 
 test('Windows: --prepare names the Node.js it chose and reads no input', async t => {
@@ -98,6 +111,19 @@ test('Windows: --prepare names the Node.js it chose and reads no input', async t
   const result = await run(path.join(root, 'runtime', 'mainsequence-run.ps1'), ['--prepare', 'dist/entry.js'], { env: environment(dir, { MAINSEQUENCE_NODE: process.execPath }), input: 'not for the launcher' });
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.stdout.trim(), `node ${process.execPath}`);
+});
+
+test('Windows: --prepare takes well under a second, also in the few variables Codex gives an MCP server', async t => {
+  const dir = temporary(t), root = plugin(dir);
+  // Codex's list for MCP servers: no PSModulePath, without which Windows PowerShell searched for its commands for 10 to 25 seconds.
+  const keep = ['PATH', 'PATHEXT', 'SHELL', 'COMSPEC', 'SYSTEMROOT', 'WINDIR', 'SYSTEMDRIVE', 'USERNAME', 'USERDOMAIN', 'USERPROFILE', 'HOMEDRIVE', 'HOMEPATH', 'PROGRAMFILES', 'PROGRAMFILES(X86)', 'PROGRAMW6432', 'PROGRAMDATA', 'LOCALAPPDATA', 'APPDATA', 'TEMP', 'TMP', 'TMPDIR', 'POWERSHELL', 'PWSH'];
+  const env = { ...Object.fromEntries(Object.entries(process.env).filter(([key]) => keep.includes(key.toUpperCase()))), MAINSEQUENCE_NODE: process.execPath };
+  await run(path.join(root, 'runtime', 'mainsequence-run.ps1'), ['--prepare', 'dist/entry.js'], { env });
+  const start = Date.now();
+  const result = await run(path.join(root, 'runtime', 'mainsequence-run.ps1'), ['--prepare', 'dist/entry.js'], { env });
+  const took = Date.now() - start;
+  assert.equal(result.status, 0, result.stderr);
+  assert.ok(took < 5000, `--prepare took ${took} ms`);
 });
 
 test('Windows: refuses a MAINSEQUENCE_NODE that is not Node.js 22 or newer', async t => {
@@ -162,8 +188,15 @@ if (!devtools.runProgramRole()) (async () => {
   assert.notEqual(answer.worker, answer.self, 'the HTTP worker is its own process');
   const installed = path.join(env.APPDATA, 'MainSequenceCLI', 'programs', FOLDER, `${NAME}.exe`);
   assert.equal(fs.existsSync(installed), true);
-  // A second start finds the program and downloads nothing.
-  const prepared = await run(path.join(root, 'runtime', 'mainsequence-run.ps1'), ['--prepare', 'dist/entry.js'], { env });
-  assert.equal(prepared.stdout.trim(), `program ${installed}`);
-  assert.doesNotMatch(prepared.stderr, /downloading/);
+  // Later starts find the program and download nothing; cmd.exe finds it without PowerShell.
+  const again = await run(path.join(root, 'runtime', 'mainsequence-run.ps1'), ['--prepare', 'dist/entry.js'], { env });
+  assert.equal(again.stdout.trim(), `program ${installed}`);
+  assert.doesNotMatch(again.stderr, /downloading/);
+  withoutPowerShell(root);
+  const fast = await run(path.join(root, 'runtime', 'mainsequence-run.cmd'), ['dist/entry.js'], { env });
+  assert.equal(fast.status, 0, fast.stderr);
+  const fastAnswer = JSON.parse(fast.stdout);
+  defer(t, () => stop(fastAnswer.worker));
+  assert.deepEqual({ ...fastAnswer, worker: undefined, self: undefined, root: undefined },
+    { name: 'entry', rest: [], input: '', program: true, info: { name: NAME, version: VERSION }, root: undefined, node: nodeVersion(platform), worker: undefined, self: undefined });
 });

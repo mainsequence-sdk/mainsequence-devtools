@@ -11,6 +11,9 @@
 #    MAINSEQUENCE_PROGRAM_MIRROR) and kept only if the hash matches and it runs.
 # Messages go to stderr; the choice is the only line on stdout. Standard input is never read.
 $ErrorActionPreference = 'Stop'
+# Without PSModulePath, which Codex leaves out of an MCP server's environment, Windows PowerShell takes
+# 10 to 25 seconds to find its own commands.
+if (-not $env:PSModulePath) { $env:PSModulePath = "$PSHOME\Modules" }
 # Invoke-WebRequest's progress display slows a download many times over.
 $ProgressPreference = 'SilentlyContinue'
 $MinMajor = 22

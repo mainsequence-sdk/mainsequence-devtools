@@ -70,15 +70,16 @@ type ProgramResult = { status: number | null; stdout: string; stderr: string; er
 export type ProgramRunner = (
   program: string,
   args: string[],
-  options: { input?: string; encoding: 'utf8'; timeout: number; windowsHide: boolean }
+  options: { input?: string; encoding: 'utf8'; timeout: number; windowsHide: boolean; env?: NodeJS.ProcessEnv }
 ) => ProgramResult;
 
-function runProgram(run: ProgramRunner, program: string, args: string[], input?: string): ProgramResult {
+function runProgram(run: ProgramRunner, program: string, args: string[], input?: string, env?: NodeJS.ProcessEnv): ProgramResult {
   const result = run(program, args, {
     input: input ?? '',
     encoding: 'utf8',
     timeout: STORE_TIMEOUT_MS,
-    windowsHide: true
+    windowsHide: true,
+    ...(env ? { env } : {})
   });
   if (result.error) {
     throw new CredentialStoreError(
@@ -314,6 +315,12 @@ try {
 `;
 
 /** The PowerShell every supported Windows has, by its full path so that PATH cannot replace it. */
+/** The environment Windows PowerShell gets: without PSModulePath, which some hosts leave out of the
+ * environment they start a plugin with, it takes 10 to 25 seconds to find its own commands. */
+export function windowsPowerShellEnvironment(powershell: string, env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  return env.PSModulePath ? env : { ...env, PSModulePath: path.win32.join(path.win32.dirname(powershell), 'Modules') };
+}
+
 export function windowsPowerShell(env: Record<string, string | undefined>): string {
   const root = env.SystemRoot || env.SYSTEMROOT || env.windir || 'C:\\Windows';
   return path.win32.join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
@@ -330,7 +337,8 @@ function createWindowsCredentialManager(run: ProgramRunner, powershell: string):
       powershell,
       // Encoded, as Windows PowerShell rewrites the quotes of a script given in -Command.
       ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', Buffer.from(WINDOWS_CREDENTIAL_SCRIPT, 'utf16le').toString('base64')],
-      JSON.stringify(request)
+      JSON.stringify(request),
+      windowsPowerShellEnvironment(powershell, process.env)
     );
     let answer: { secret?: string; removed?: boolean; error?: string } | undefined;
     try {
