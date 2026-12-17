@@ -65,10 +65,12 @@ async function serve(t, dir, { hold } = {}) {
   return { url: `http://127.0.0.1:${server.address().port}/download/v${VERSION}`, requests };
 }
 
-function run(root, args, { env = {}, input = '' } = {}) {
+/** `signal` stops the launcher, and what it runs, when a test ends early. */
+function run(root, args, { env = {}, input = '', signal } = {}) {
   return new Promise(resolve => {
-    const child = spawn('/bin/sh', [path.join(root, 'runtime', 'mainsequence-run.sh'), ...args], { env: { PATH: BASE_PATH, ...env } });
+    const child = spawn('/bin/sh', [path.join(root, 'runtime', 'mainsequence-run.sh'), ...args], { env: { PATH: BASE_PATH, ...env }, signal });
     let stdout = '', stderr = '';
+    child.on('error', error => { stderr += error.message; });
     child.stdout.on('data', chunk => { stdout += chunk; }); child.stderr.on('data', chunk => { stderr += chunk; });
     child.on('close', status => resolve({ status, stdout, stderr }));
     child.stdin.end(input);
@@ -205,7 +207,8 @@ test('a Linux program may need only the libraries every glibc system has', () =>
 
 test('builds a real program that runs with no Node.js, starts the shared HTTP worker as itself and finds the plugin folder', {
   skip: process.env.MAINSEQUENCE_TEST_PROGRAM_BUILD !== '1' && 'set MAINSEQUENCE_TEST_PROGRAM_BUILD=1 to download Node.js and build a program',
-  timeout: 300_000,
+  // Intel macOS runners take up to 4 minutes; the rest leaves room for a stalled Node.js download to be tried again.
+  timeout: 600_000,
 }, async t => {
   const { buildProgram, programManifest, nodeVersion } = require('../program/build.cjs');
   const dir = temporary(t), root = plugin(dir);
@@ -228,7 +231,7 @@ if (!devtools.runProgramRole()) (async () => {
   fs.writeFileSync(path.join(root, 'runtime', 'program.txt'), programManifest({ name: NAME, version: VERSION, url: server.url, dir: out }));
   const socketDir = fs.mkdtempSync(path.join('/tmp', 'ms-sea-'));
   t.after(() => fs.rmSync(socketDir, { recursive: true, force: true }));
-  const result = await run(root, ['dist/entry.js', socketDir], { env: { HOME: dir, MAINSEQUENCE_NODE: 'program' } });
+  const result = await run(root, ['dist/entry.js', socketDir], { env: { HOME: dir, MAINSEQUENCE_NODE: 'program' }, signal: t.signal });
   assert.equal(result.status, 0, result.stderr);
   const answer = JSON.parse(result.stdout);
   assert.deepEqual({ ...answer, worker: undefined, self: undefined }, { name: 'entry', program: true, info: { name: NAME, version: VERSION }, root, node: nodeVersion(platform), worker: undefined, self: undefined });

@@ -36,8 +36,10 @@ jobs:
           cache: npm
       - run: npm ci --ignore-scripts
       - run: npm run build
+      # A test that times out ends its file (--test-force-exit), and a stalled step ends the job.
       - name: Build and run a program on this platform
-        run: node --test --test-name-pattern='real program' tests/program-launcher.test.cjs
+        run: node --test --test-force-exit --test-name-pattern='real program' tests/program-launcher.test.cjs
+        timeout-minutes: 15
         env:
           MAINSEQUENCE_TEST_PROGRAM_BUILD: '1'
   # Windows: the session in Credential Manager, checked against the Python CLI's keyring library; the
