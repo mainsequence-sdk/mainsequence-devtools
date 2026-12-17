@@ -89,8 +89,9 @@ test('private directory and expiry boundaries prevent unsafe cache reuse',async 
   const token='eyJ.'+Buffer.from(JSON.stringify({exp:Math.floor(Date.now()/1000)-1})).toString('base64url')+'.signature';
   for(let i=0;i<2;i++)await f.client.fetch(f.url+'/api/v1/users/me/',{headers:{Authorization:'Bearer '+token}});
   assert.equal((await f.client.status()).requests,2);
-  const unsafe=path.join(f.directory,'unsafe');await fs.mkdir(unsafe,{mode:0o755});const client=createSharedTransport({directory:unsafe});
-  await assert.rejects(client.status(),/private directory/);client.close();
+  // Mode bits say who may read a folder on macOS and Linux; on Windows the user's own access list does.
+  if(process.platform!=='win32'){const unsafe=path.join(f.directory,'unsafe');await fs.mkdir(unsafe,{mode:0o755});const client=createSharedTransport({directory:unsafe});
+  await assert.rejects(client.status(),/private directory/);client.close();}
 });
 
 test('20 processes renew an expired shared session once and persist one returned pair',async t=>{
@@ -112,4 +113,33 @@ test('a disconnected session lease owner releases a waiting client',async t=>{
  const second=other.sessionLock(f.url,async()=>true);f.client.close();assert.equal(await second,true);finish();await first;
  // fixture cleanup uses the surviving client after the first was intentionally closed.
  const pid=(await other.status()).pid;process.kill(pid);
+});
+
+// Where a worker for `directory` listens, as the transport names it.
+const endpointOf = directory => process.platform === 'win32'
+  ? `\\\\.\\pipe\\mainsequence-http-v3-${require('node:crypto').createHash('sha256').update(path.resolve(directory)).digest('hex').slice(0, 24)}`
+  : path.join(directory, 'transport.sock');
+
+test('a listener that cannot prove it holds the token never receives a request', async t => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'ms-http-test-'));
+  await fs.writeFile(path.join(directory, 'token'), 'the real token', { mode: 0o600 });
+  const received = [];
+  const impostor = require('node:net').createServer(socket => {
+    socket.on('data', chunk => { received.push(chunk.toString()); socket.write(JSON.stringify({ proof: 'f'.repeat(64), nonce: 'n' }) + '\n'); });
+  });
+  impostor.listen(endpointOf(directory)); await once(impostor, 'listening');
+  const client = createSharedTransport({ directory });
+  t.after(async () => { client.close(); impostor.close(); await fs.rm(directory, { recursive: true, force: true }); });
+  await assert.rejects(client.fetch('http://127.0.0.1:9/api/v1/users/me/', { headers: { Authorization: 'Bearer secret-fixture' } }));
+  assert.ok(received.length > 0, 'the client said hello');
+  assert.ok(received.every(chunk => /"op":"hello"/.test(chunk) && !chunk.includes('secret-fixture') && !chunk.includes('"op":"auth"')), received.join(''));
+});
+
+test('a client that skips the token handshake is disconnected before anything reaches the network', async t => {
+  const f = await fixture(t);
+  await f.client.status();
+  const socket = require('node:net').createConnection(endpointOf(f.directory)); await once(socket, 'connect');
+  socket.write(JSON.stringify({ id: 'x', op: 'fetch', request: { url: f.url + '/api/v1/users/me/', method: 'GET', headers: [['authorization', 'Bearer skipped']], read: false, fresh: false } }) + '\n');
+  await once(socket, 'close');
+  assert.equal([...f.counts.keys()].some(key => key.includes('Bearer skipped')), false);
 });

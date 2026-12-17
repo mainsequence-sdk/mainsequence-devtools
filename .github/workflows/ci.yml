@@ -40,3 +40,40 @@ jobs:
         run: node --test --test-name-pattern='real program' tests/program-launcher.test.cjs
         env:
           MAINSEQUENCE_TEST_PROGRAM_BUILD: '1'
+  # Windows: the session in Credential Manager, checked against the Python CLI's keyring library; the
+  # shared transport over a named pipe; the launcher; and a real program built, downloaded and run.
+  windows:
+    name: Windows (${{ matrix.runner }})
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [windows-latest, windows-11-arm]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install keyring
+      - run: npm ci --ignore-scripts
+      - run: npm run build
+      # Each file in its own step, so one that stalls cannot hide the others.
+      - name: Credential Manager, checked against the Python keyring library
+        run: node --test --test-force-exit --test-timeout=60000 --test-reporter=spec tests/machine-session.test.cjs
+        timeout-minutes: 5
+        env:
+          MAINSEQUENCE_TEST_WINDOWS_CREDENTIALS: '1'
+      - name: Shared transport over a named pipe
+        if: success() || failure()
+        run: node --test --test-force-exit --test-timeout=90000 --test-reporter=spec tests/shared-transport.test.cjs
+        timeout-minutes: 15
+      - name: Launcher and a real program
+        if: success() || failure()
+        run: node --test --test-force-exit --test-timeout=300000 --test-reporter=spec tests/program-launcher-windows.test.cjs
+        timeout-minutes: 15
+        env:
+          MAINSEQUENCE_TEST_PROGRAM_BUILD: '1'

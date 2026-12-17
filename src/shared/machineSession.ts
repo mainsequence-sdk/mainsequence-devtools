@@ -220,6 +220,154 @@ function createSecretService(run: ProgramRunner, program: string): CredentialSto
   };
 }
 
+// Windows Credential Manager limits a generic credential's secret to 5 × 512 bytes.
+const WINDOWS_SECRET_LIMIT = 2560;
+// Reads, writes and deletes generic credentials as the keyring library's WinVaultKeyring does, which
+// the Python CLI uses on Windows: the newest account under the service's own target, any earlier
+// account moved to "<account>@<service>", secrets as UTF-16. One request on stdin, one answer on
+// stdout, both JSON with secrets in base64, so no console code page touches them.
+const WINDOWS_CREDENTIAL_SCRIPT = String.raw`
+$ErrorActionPreference = 'Stop'
+# Imported by path: finding a command's module instead takes 10 to 25 seconds in the few variables some
+# hosts give a plugin (Codex's MCP servers have no PSModulePath), past this store's time limit.
+Import-Module "$PSHOME\Modules\Microsoft.PowerShell.Utility\Microsoft.PowerShell.Utility.psd1"
+Add-Type -Language CSharp -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class MainSequenceCredential {
+  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+  public struct CREDENTIAL {
+    public int Flags; public int Type; public string TargetName; public string Comment;
+    public long LastWritten; public int CredentialBlobSize; public IntPtr CredentialBlob; public int Persist;
+    public int AttributeCount; public IntPtr Attributes; public string TargetAlias; public string UserName;
+  }
+  [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+  static extern bool CredReadW(string target, int type, int flags, out IntPtr credential);
+  [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+  static extern bool CredWriteW(ref CREDENTIAL credential, int flags);
+  [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+  static extern bool CredDeleteW(string target, int type, int flags);
+  [DllImport("advapi32.dll")]
+  static extern void CredFree(IntPtr buffer);
+  const int GENERIC = 1, NOT_FOUND = 1168;
+  public static object[] Read(string target) {
+    IntPtr pointer;
+    if (!CredReadW(target, GENERIC, 0, out pointer)) {
+      int error = Marshal.GetLastWin32Error();
+      if (error == NOT_FOUND) return null;
+      throw new System.ComponentModel.Win32Exception(error);
+    }
+    try {
+      CREDENTIAL credential = (CREDENTIAL)Marshal.PtrToStructure(pointer, typeof(CREDENTIAL));
+      byte[] blob = new byte[credential.CredentialBlobSize];
+      if (blob.Length > 0) Marshal.Copy(credential.CredentialBlob, blob, 0, blob.Length);
+      return new object[] { credential.UserName ?? "", blob };
+    } finally { CredFree(pointer); }
+  }
+  public static void Write(string target, string user, byte[] blob) {
+    CREDENTIAL credential = new CREDENTIAL();
+    credential.Type = GENERIC; credential.TargetName = target; credential.UserName = user;
+    credential.Comment = "Stored using python-keyring"; credential.Persist = 3;
+    credential.CredentialBlobSize = blob.Length;
+    credential.CredentialBlob = Marshal.AllocHGlobal(Math.Max(blob.Length, 1));
+    try {
+      Marshal.Copy(blob, 0, credential.CredentialBlob, blob.Length);
+      if (!CredWriteW(ref credential, 0)) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+    } finally { Marshal.FreeHGlobal(credential.CredentialBlob); }
+  }
+  public static void Delete(string target) {
+    if (!CredDeleteW(target, GENERIC, 0)) {
+      int error = Marshal.GetLastWin32Error();
+      if (error != NOT_FOUND) throw new System.ComponentModel.Win32Exception(error);
+    }
+  }
+}
+'@
+$request = [Console]::In.ReadToEnd() | ConvertFrom-Json
+$service = [string]$request.service; $account = [string]$request.account; $compound = "$account@$service"
+function Decode([byte[]]$blob) {
+  # UTF-16 as keyring writes it; UTF-8 when the bytes are not UTF-16, as keyring reads them.
+  try { return (New-Object System.Text.UnicodeEncoding($false, $false, $true)).GetString($blob) }
+  catch { return [System.Text.Encoding]::UTF8.GetString($blob) }
+}
+$answer = @{}
+try {
+  switch ($request.op) {
+    'read' {
+      $found = [MainSequenceCredential]::Read($service)
+      if (-not $found -or $found[0] -ne $account) { $found = [MainSequenceCredential]::Read($compound) }
+      if ($found) { $answer.secret = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes((Decode $found[1]))) }
+    }
+    'write' {
+      $existing = [MainSequenceCredential]::Read($service)
+      if ($existing) { [MainSequenceCredential]::Write("$($existing[0])@$service", $existing[0], $existing[1]) }
+      $secret = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([string]$request.secret))
+      [MainSequenceCredential]::Write($service, $account, [System.Text.Encoding]::Unicode.GetBytes($secret))
+    }
+    'remove' {
+      $answer.removed = $false
+      foreach ($target in @($service, $compound)) {
+        $existing = [MainSequenceCredential]::Read($target)
+        if ($existing -and $existing[0] -eq $account) { [MainSequenceCredential]::Delete($target); $answer.removed = $true }
+      }
+    }
+  }
+} catch { $answer.error = $_.Exception.Message }
+[Console]::Out.Write(($answer | ConvertTo-Json -Compress))
+`;
+
+/** The PowerShell every supported Windows has, by its full path so that PATH cannot replace it. */
+export function windowsPowerShell(env: Record<string, string | undefined>): string {
+  const root = env.SystemRoot || env.SYSTEMROOT || env.windir || 'C:\\Windows';
+  return path.win32.join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+}
+
+/**
+ * Windows Credential Manager, reached through Windows PowerShell, with the entries the Python CLI's
+ * keyring library writes there.
+ */
+function createWindowsCredentialManager(run: ProgramRunner, powershell: string): CredentialStore {
+  function call(request: Record<string, string>): { secret?: string; removed?: boolean } {
+    const result = runProgram(
+      run,
+      powershell,
+      // Encoded, as Windows PowerShell rewrites the quotes of a script given in -Command.
+      ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', Buffer.from(WINDOWS_CREDENTIAL_SCRIPT, 'utf16le').toString('base64')],
+      JSON.stringify(request)
+    );
+    let answer: { secret?: string; removed?: boolean; error?: string } | undefined;
+    try {
+      answer = JSON.parse(result.stdout || '');
+    } catch {
+      answer = undefined;
+    }
+    if (result.status !== 0 || !answer || typeof answer !== 'object') {
+      const complaint = (result.stderr || '').trim().split('\n')[0] || `exit ${result.status}`;
+      throw new CredentialStoreError(`Windows Credential Manager could not be reached: ${complaint}`);
+    }
+    if (answer.error) throw new CredentialStoreError(`Windows Credential Manager: ${answer.error}`);
+    return answer;
+  }
+
+  return {
+    name: 'Windows Credential Manager',
+    read(service, account) {
+      const { secret } = call({ op: 'read', service, account });
+      return typeof secret === 'string' ? Buffer.from(secret, 'base64').toString('utf8') : null;
+    },
+    write(service, account, secret) {
+      const size = Buffer.byteLength(secret, 'utf16le');
+      if (size > WINDOWS_SECRET_LIMIT) {
+        throw new CredentialStoreError(`The session is ${size} bytes, more than the ${WINDOWS_SECRET_LIMIT} bytes Windows Credential Manager keeps.`);
+      }
+      call({ op: 'write', service, account, secret: Buffer.from(secret, 'utf8').toString('base64') });
+    },
+    remove(service, account) {
+      return call({ op: 'remove', service, account }).removed === true;
+    }
+  };
+}
+
 function isExecutableFile(candidate: string): boolean {
   try {
     fs.accessSync(candidate, fs.constants.X_OK);
@@ -230,9 +378,9 @@ function isExecutableFile(candidate: string): boolean {
 }
 
 /**
- * This system's credential store, or null when the extension can reach none. macOS and Linux each
- * use one named store, reached through a program of the system, so every runtime on the machine
- * sees the same entry.
+ * This system's credential store, or null when the extension can reach none. macOS, Linux and
+ * Windows each use one named store, reached through a program of the system, so every runtime on
+ * the machine sees the same entry.
  */
 export function openCredentialStore(options: {
   platform?: string;
@@ -249,11 +397,16 @@ export function openCredentialStore(options: {
     return isExecutable(SECURITY_PROGRAM) ? createMacOsKeychain(run) : null;
   }
   if (platform === 'linux') {
-    for (const directory of (env.PATH || '').split(path.delimiter)) {
+    for (const directory of (env.PATH || '').split(':')) {
       if (!directory) continue;
-      const candidate = path.join(directory, 'secret-tool');
+      const candidate = path.posix.join(directory, 'secret-tool');
       if (isExecutable(candidate)) return createSecretService(run, candidate);
     }
+  }
+  if (platform === 'win32') {
+    // On Windows an executable check is an existence check.
+    const powershell = windowsPowerShell(env);
+    return isExecutable(powershell) ? createWindowsCredentialManager(run, powershell) : null;
   }
   return null;
 }

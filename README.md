@@ -22,13 +22,11 @@ version (see [Plugin programs](docs/plugin-programs.md)), and the VS Code extens
 Code's own. The terminal command line needs Node 22 or newer. All of them share one
 sign-in per backend, kept in the operating
 system's credential store (the login Keychain on macOS, Secret Service through
-`secret-tool` on Linux). The `mainsequence` (Python) and `command-center-sdk` (Node)
+`secret-tool` on Linux, Credential Manager on Windows). The `mainsequence` (Python) and `command-center-sdk` (Node)
 command lines read the same record, so signing in anywhere signs in everywhere; the VS Code
 extension and the Codex and Claude Desktop plugins first sign in once themselves (see
-[Sign in](#sign-in)). Windows
-has no persistent store in this package: the VS Code extension keeps its own session
-there, and the Codex and Claude Desktop plugins are not supported on Windows yet. Each
-host's README explains its own setup; the Command Center's **Settings → Account →
+[Sign in](#sign-in)). Each host's README says which systems it runs on and explains its
+own setup; the Command Center's **Settings → Account →
 Developer tools** page gives the same steps with your deployment's backend URL.
 
 ## The `ms-devtools` command line

@@ -27,7 +27,12 @@ async function main() {
     if (prepared.status !== 0 || prepared.stdout !== `node ${process.execPath}\n`) throw new Error('The packaged launcher must run: ' + prepared.stderr);
     // The plugins' releases build their programs with the packaged build.
     const build = require(path.join(packageDir, 'program', 'build.cjs'));
-    if (typeof build.buildProgram !== 'function' || build.PLATFORMS.length !== 4) throw new Error('The packaged program build must load.');
+    if (typeof build.buildProgram !== 'function' || build.PLATFORMS.length !== 6 || build.archivesFor('win32-x64')[0] !== 'zip') throw new Error('The packaged program build must load.');
+    // Windows hosts get the program ready with the PowerShell launcher and run the entry point through the .cmd.
+    for (const file of ['mainsequence-run.ps1', 'mainsequence-run.cmd']) {
+      const text = await fs.readFile(path.join(packageDir, 'runtime', file), 'utf8');
+      if (!text.includes('\r\n') || /[^\x00-\x7f]/.test(text)) throw new Error(`runtime/${file} must be ASCII with Windows line endings.`);
+    }
     await fs.writeFile(path.join(temporary, 'consumer.mjs'), `
 import assert from 'node:assert/strict';
 import { createDevTools, createNodeHost, createProjectOperations, updateDevcontainerJsonc, parseArguments, tokenizeCommand, HELP } from '@dev-mainsequence/devtools';
