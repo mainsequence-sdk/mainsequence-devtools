@@ -21,6 +21,9 @@ const UNSCOPED_ACCOUNT = 'default';
 const SECURITY_PROGRAM = '/usr/bin/security';
 const SECURITY_ITEM_NOT_FOUND = 44;
 const STORE_TIMEOUT_MS = 10_000;
+// Windows PowerShell's first start on a cold machine can take more than 10 seconds, and Credential
+// Manager never waits for the user, so it gets longer.
+const WINDOWS_STORE_TIMEOUT_MS = 60_000;
 // `security -i` reads one command per line into a 4,096-character buffer and cuts a longer line:
 // the first part runs with a truncated secret and the rest runs as another command.
 const SECURITY_STDIN_LINE_LIMIT = 4000;
@@ -73,17 +76,24 @@ export type ProgramRunner = (
   options: { input?: string; encoding: 'utf8'; timeout: number; windowsHide: boolean }
 ) => ProgramResult;
 
-function runProgram(run: ProgramRunner, program: string, args: string[], input?: string): ProgramResult {
+function runProgram(
+  run: ProgramRunner,
+  program: string,
+  args: string[],
+  input?: string,
+  timeout = STORE_TIMEOUT_MS,
+  slow = `The credential store did not answer within ${timeout / 1000} seconds. It was waiting for the user: the entry belongs to another program, or the store is locked.`
+): ProgramResult {
   const result = run(program, args, {
     input: input ?? '',
     encoding: 'utf8',
-    timeout: STORE_TIMEOUT_MS,
+    timeout,
     windowsHide: true
   });
   if (result.error) {
     throw new CredentialStoreError(
       result.error.code === 'ETIMEDOUT'
-        ? `The credential store did not answer within ${STORE_TIMEOUT_MS / 1000} seconds. It was waiting for the user: the entry belongs to another program, or the store is locked.`
+        ? slow
         : `The credential store program could not be run (${result.error.code || result.error.name}).`
     );
   }
@@ -333,7 +343,9 @@ function createWindowsCredentialManager(run: ProgramRunner, powershell: string):
       powershell,
       // Encoded, as Windows PowerShell rewrites the quotes of a script given in -Command.
       ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', Buffer.from(WINDOWS_CREDENTIAL_SCRIPT, 'utf16le').toString('base64')],
-      JSON.stringify(request)
+      JSON.stringify(request),
+      WINDOWS_STORE_TIMEOUT_MS,
+      `Windows Credential Manager did not answer within ${WINDOWS_STORE_TIMEOUT_MS / 1000} seconds: Windows PowerShell did not finish.`
     );
     let answer: { secret?: string; removed?: boolean; error?: string } | undefined;
     try {
