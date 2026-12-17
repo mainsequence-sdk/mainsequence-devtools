@@ -14,8 +14,12 @@ Plugins start their entry points through the launcher, exported by this package 
 - `mainsequence-run.sh`, a POSIX `sh` script for macOS and Linux;
 - `mainsequence-run.ps1`, for Windows PowerShell 5.1 and later, which gets ready and prints its
   choice;
-- `mainsequence-run.cmd`, for Windows, which asks `mainsequence-run.ps1` and then runs the entry
-  point, so a host can start it with no shell.
+- `mainsequence-run.cmd`, for Windows, which runs the entry point, so a host can start it with no
+  shell. It looks for a Node.js and for the installed program itself and starts
+  `mainsequence-run.ps1` only when it finds neither, to look further or download the program: Windows
+  PowerShell takes a few hundred milliseconds to start. The script imports the modules it uses by
+  path, because finding them took 10 to 25 seconds in the few variables some hosts give a plugin
+  (Codex gives its MCP servers no `PSModulePath`).
 
 ```sh
 sh runtime/mainsequence-run.sh <entry.js> [args...]            # run the entry point
