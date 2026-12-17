@@ -261,6 +261,7 @@ function fakeCredentialManager({ answer } = {}) {
     assert.match(script, /CredReadW/);
     assert.equal(args.includes('-NoProfile'), true);
     assert.match(script, /Import-Module "\$PSHOME\\Modules\\Microsoft\.PowerShell\.Utility\\/, 'imported by path: finding it takes PowerShell seconds');
+    assert.equal(options.timeout, 60_000, 'Windows PowerShell can take more than 10 seconds to start on a cold machine');
     const request = JSON.parse(options.input);
     calls.push(request);
     if (answer) return answer;
@@ -315,6 +316,8 @@ test('Windows: an unreachable Credential Manager is an error, and a session too 
   assert.throws(() => readSession(failing.store, BACKEND), error => error instanceof CredentialStoreError && /Access is denied/.test(error.message));
   const broken = fakeCredentialManager({ answer: { status: 1, stdout: '', stderr: 'Add-Type : compilation failed\n' } });
   assert.throws(() => readSession(broken.store, BACKEND), /could not be reached: Add-Type : compilation failed/);
+  const slow = fakeCredentialManager({ answer: { status: null, stdout: '', stderr: '', error: Object.assign(new Error('spawnSync powershell.exe ETIMEDOUT'), { code: 'ETIMEDOUT' }) } });
+  assert.throws(() => readSession(slow.store, BACKEND), /^CredentialStoreError: Windows Credential Manager did not answer within 60 seconds: Windows PowerShell did not finish\.$/);
   const manager = fakeCredentialManager();
   assert.throws(() => saveSession(manager.store, BACKEND, { username: 'u', access: 'x'.repeat(2000), refresh: 'r' }), /more than the 2560 bytes/);
   assert.equal(manager.calls.length, 0);
