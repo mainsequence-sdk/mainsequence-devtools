@@ -93,7 +93,7 @@ program() {
 }
 
 download() {
-  if [ "$(uname -s)" = Darwin ] || command -v xz >/dev/null 2>&1; then ext=tar.xz; unpack=-xJf; size=25; else ext=tar.gz; unpack=-xzf; size=40; fi
+  if [ "$(uname -s)" = Darwin ] || command -v xz >/dev/null 2>&1; then ext=tar.xz; unpack=-xJf; size=30; else ext=tar.gz; unpack=-xzf; size=45; fi
   expected=$(pinned "$plat.$ext")
   [ -n "$expected" ] || fail "program.txt pins no MainSequence program for $plat."
   mirror=${MAINSEQUENCE_PROGRAM_MIRROR:-$base}
@@ -115,8 +115,11 @@ download() {
   if ! tar "$unpack" "$work/$folder.$ext" -C "$work" "$folder/$name"; then
     rm -rf "$work"; fail "could not unpack the downloaded MainSequence program."
   fi
-  if [ "$("$work/$folder/$name" --mainsequence-version </dev/null 2>/dev/null)" != "$version" ]; then
-    rm -rf "$work"; fail "the downloaded MainSequence program does not run on this machine. Install Node.js $MIN_MAJOR or newer."
+  printed=$("$work/$folder/$name" --mainsequence-version </dev/null 2>"$work/error") || :
+  if [ "$printed" != "$version" ]; then
+    # The program's first line of errors says why, for example a library this machine lacks.
+    reason=$(head -n 1 "$work/error") || :
+    rm -rf "$work"; fail "the downloaded MainSequence program does not run on this machine${reason:+ ($reason)}. Install Node.js $MIN_MAJOR or newer."
   fi
   mkdir -p "$dir"
   # A rename on one file system: a session downloading at the same time ends with the same file.

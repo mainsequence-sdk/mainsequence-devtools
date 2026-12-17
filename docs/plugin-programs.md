@@ -28,9 +28,10 @@ What runs, in order:
    `runtime/program.txt`.
 
 The program is downloaded from the plugin's GitHub release for that version (or
-`MAINSEQUENCE_PROGRAM_MIRROR`), about 25 MB as `.tar.xz` (40 MB as `.tar.gz` on Linux without
+`MAINSEQUENCE_PROGRAM_MIRROR`), about 30 MB as `.tar.xz` (45 MB as `.tar.gz` on Linux without
 `xz`), and kept only if its SHA-256 matches the one pinned in `program.txt` and it runs on the
-machine:
+machine. When it does not run, the launcher's message gives the program's own first error line,
+such as a missing library:
 
 - macOS: `~/Library/Application Support/MainSequenceCLI/programs/<name>-v<version>-<platform>/`
 - Linux: `~/.config/mainsequence/programs/<name>-v<version>-<platform>/`
@@ -48,11 +49,13 @@ belong to the entry point, because plugin workers and MCP servers talk over them
 `@dev-mainsequence/devtools/program/build.cjs` builds the program for the machine it runs on:
 
 1. bundles the plugin's program entry into one file with esbuild;
-2. builds it into the official Node.js pinned in `build.cjs` (checked against its SHA-256)
-   as a [single executable application](https://nodejs.org/api/single-executable-applications.html),
-   with that Node.js's own `--build-sea`, and signs it ad hoc on macOS;
-3. runs it once with no Node.js on `PATH`;
-4. packs `<name>-v<version>-<platform>.tar.xz` and `.tar.gz`.
+2. builds it into the official Node.js pinned in `build.cjs` for that platform (checked against
+   its SHA-256) as a [single executable application](https://nodejs.org/api/single-executable-applications.html).
+   On macOS that is Node.js 26, which builds it itself (`--build-sea`); the program is signed ad hoc.
+   On Linux it is Node.js 24, with the program injected by postject;
+3. on Linux, checks that the program needs only the libraries every glibc system has (`ldd`);
+4. runs it once with no Node.js on `PATH`;
+5. packs `<name>-v<version>-<platform>.tar.xz` and `.tar.gz`.
 
 A plugin's release runs it on each platform's own GitHub runner (`macos-26`, `macos-26-intel`,
 `ubuntu-24.04`, `ubuntu-24.04-arm`), then `programManifest()` writes `runtime/program.txt`
@@ -64,8 +67,11 @@ launcher's version check. Code that reads the plugin's files uses `pluginRoot()`
 
 ## Moving to a newer Node.js
 
-Change `NODE_VERSION` and the four hashes in `program/build.cjs` to the values in that release's
-`SHASUMS256.txt`. Stay on an LTS line that has `--build-sea` (Node.js 26 and later): injecting
-the program with postject breaks Intel Mac builds, which then fail to start. `tests/program-launcher.test.cjs` covers the launcher; run it with
+Change a platform's version and hash in `NODE` in `program/build.cjs` to the values in that
+release's `SHASUMS256.txt`, and stay on LTS lines. On macOS, keep a Node.js that has `--build-sea`
+(26 and later): injecting the program with postject breaks Intel Mac builds, which then fail to
+start. On Linux, the build stops if the program needs a library that not every glibc system has.
+Node.js 26's Linux builds need `libatomic.so.1`, which minimal systems and containers lack, so
+Linux stays on Node.js 24. `tests/program-launcher.test.cjs` covers the launcher; run it with
 `MAINSEQUENCE_TEST_PROGRAM_BUILD=1` to build a real program on this machine and run it through
 the launcher.

@@ -31,10 +31,12 @@ function plugin(dir) {
 }
 
 /** A stand-in program, packed as a release packs one. */
-function release(dir, { version = VERSION } = {}) {
+function release(dir, { version = VERSION, startError } = {}) {
   const out = path.join(dir, 'release'), folder = path.join(out, FOLDER);
   fs.mkdirSync(folder, { recursive: true });
-  fs.writeFileSync(path.join(folder, NAME), `#!/bin/sh\nif [ "$1" = --mainsequence-version ]; then echo ${version}; exit 0; fi\nprintf 'program %s root=%s input=%s' "$*" "$MAINSEQUENCE_PLUGIN_ROOT" "$(cat)"; exit 4\n`, { mode: 0o755 });
+  // startError stands in for a program the machine cannot start, as the system's loader reports it.
+  const start = startError ? `echo '${startError}' >&2; exit 127\n` : '';
+  fs.writeFileSync(path.join(folder, NAME), `#!/bin/sh\n${start}if [ "$1" = --mainsequence-version ]; then echo ${version}; exit 0; fi\nprintf 'program %s root=%s input=%s' "$*" "$MAINSEQUENCE_PLUGIN_ROOT" "$(cat)"; exit 4\n`, { mode: 0o755 });
   for (const [ext, flag] of [['tar.xz', '-cJf'], ['tar.gz', '-czf']]) spawnSync('tar', [flag, path.join(out, `${FOLDER}.${ext}`), '-C', out, `${FOLDER}/${NAME}`], { env: { ...process.env, COPYFILE_DISABLE: '1' } });
   fs.rmSync(folder, { recursive: true });
   return out;
@@ -137,6 +139,18 @@ test('discards a downloaded program that does not run on this machine', async t 
   assert.equal(fs.existsSync(installedProgram(dir)), false);
 });
 
+test('says why a downloaded program could not start', async t => {
+  const missing = 'error while loading shared libraries: libexample.so.1: cannot open shared object file: No such file or directory';
+  const dir = temporary(t), root = plugin(dir), releaseDir = release(dir, { startError: missing }), server = await serve(t, releaseDir);
+  pin(root, releaseDir, server.url);
+  const result = await run(root, ['dist/entry.js'], { env: { HOME: dir, MAINSEQUENCE_NODE: 'program' } });
+  assert.equal(result.status, 127);
+  assert.equal(result.stdout, '', 'nothing ran');
+  assert.ok(result.stderr.includes(`does not run on this machine (${missing}). Install Node.js 22 or newer.`), result.stderr);
+  assert.equal(fs.existsSync(installedProgram(dir)), false);
+  assert.deepEqual(fs.readdirSync(path.join(stateDir(dir), 'programs')), [], 'the download is discarded');
+});
+
 test('a download stopped part way leaves nothing behind; leftovers and programs of other versions unused for two weeks are cleared', async t => {
   const dir = temporary(t), root = plugin(dir), programs = path.join(stateDir(dir), 'programs');
   const aged = (name, days) => { const folder = path.join(programs, name); fs.mkdirSync(folder, { recursive: true }); const when = new Date(Date.now() - days * 86400_000); fs.utimesSync(folder, when, when); return folder; };
@@ -175,11 +189,22 @@ test('asks for an entry point', async t => {
   assert.match(result.stderr, /usage: mainsequence-run\.sh \[--prepare\] <entry\.js>/);
 });
 
+test('a Linux program may need only the libraries every glibc system has', () => {
+  const { unexpectedLibraries } = require('../program/build.cjs');
+  const ldd = (...lines) => lines.map(line => `\t${line}`).join('\n') + '\n';
+  const base = ['linux-vdso.so.1 (0x0000ffff9e6c5000)', 'libdl.so.2 => /lib/aarch64-linux-gnu/libdl.so.2 (0x1)', 'libstdc++.so.6 => /lib/aarch64-linux-gnu/libstdc++.so.6 (0x2)',
+    'libm.so.6 => /lib/aarch64-linux-gnu/libm.so.6 (0x3)', 'libgcc_s.so.1 => /lib/aarch64-linux-gnu/libgcc_s.so.1 (0x4)', 'libpthread.so.0 => /lib/aarch64-linux-gnu/libpthread.so.0 (0x5)',
+    'libc.so.6 => /lib/aarch64-linux-gnu/libc.so.6 (0x6)', '/lib/ld-linux-aarch64.so.1 (0x7)'];
+  assert.deepEqual(unexpectedLibraries(ldd(...base)), []);
+  assert.deepEqual(unexpectedLibraries(ldd(...base, 'libatomic.so.1 => not found')), ['libatomic.so.1']);
+  assert.deepEqual(unexpectedLibraries(ldd(...base, 'libatomic.so.1 => /lib/aarch64-linux-gnu/libatomic.so.1 (0x8)')), ['libatomic.so.1'], 'present on the build machine is not enough');
+});
+
 test('builds a real program that runs with no Node.js, starts the shared HTTP worker as itself and finds the plugin folder', {
   skip: process.env.MAINSEQUENCE_TEST_PROGRAM_BUILD !== '1' && 'set MAINSEQUENCE_TEST_PROGRAM_BUILD=1 to download Node.js and build a program',
   timeout: 300_000,
 }, async t => {
-  const { buildProgram, programManifest } = require('../program/build.cjs');
+  const { buildProgram, programManifest, nodeVersion } = require('../program/build.cjs');
   const dir = temporary(t), root = plugin(dir);
   const entry = path.join(dir, 'program-entry.js');
   fs.writeFileSync(entry, `const devtools = require(${JSON.stringify(path.resolve(__dirname, '..', 'dist', 'index.js'))});
@@ -187,11 +212,11 @@ if (!devtools.runProgramRole()) (async () => {
   const [, , name, directory] = process.argv;
   const transport = devtools.createSharedTransport({ directory });
   const status = await transport.status(); transport.close();
-  process.stdout.write(JSON.stringify({ name, program: devtools.isProgram(), info: devtools.programInfo(), root: devtools.pluginRoot('none'), worker: status.pid, self: process.pid }));
+  process.stdout.write(JSON.stringify({ name, program: devtools.isProgram(), info: devtools.programInfo(), root: devtools.pluginRoot('none'), node: process.version, worker: status.pid, self: process.pid }));
 })();
 `);
   const out = path.join(dir, 'release');
-  const built = await buildProgram({ name: NAME, version: VERSION, entry, outDir: out, esbuild: require('esbuild') });
+  const built = await buildProgram({ name: NAME, version: VERSION, entry, outDir: out, esbuild: require('esbuild'), postject: require.resolve('postject/dist/cli.js') });
   assert.deepEqual(Object.keys(built.archives).sort(), [`${platform}.tar.gz`, `${platform}.tar.xz`]);
   // Every platform's archive is pinned by the release; this machine's stands in for the others here.
   for (const other of require('../program/build.cjs').PLATFORMS.filter(p => p !== platform)) for (const ext of ['tar.xz', 'tar.gz']) fs.copyFileSync(path.join(out, `${FOLDER}.${ext}`), path.join(out, `${NAME}-v${VERSION}-${other}.${ext}`));
@@ -202,7 +227,7 @@ if (!devtools.runProgramRole()) (async () => {
   const result = await run(root, ['dist/entry.js', socketDir], { env: { HOME: dir, MAINSEQUENCE_NODE: 'program' } });
   assert.equal(result.status, 0, result.stderr);
   const answer = JSON.parse(result.stdout);
-  assert.deepEqual({ ...answer, worker: undefined, self: undefined }, { name: 'entry', program: true, info: { name: NAME, version: VERSION }, root, worker: undefined, self: undefined });
+  assert.deepEqual({ ...answer, worker: undefined, self: undefined }, { name: 'entry', program: true, info: { name: NAME, version: VERSION }, root, node: nodeVersion(platform), worker: undefined, self: undefined });
   assert.notEqual(answer.worker, answer.self, 'the HTTP worker is its own process');
   // Its command line, not its name: Linux names a Node.js process after its main thread.
   const command = spawnSync('ps', ['-ww', '-o', 'args=', '-p', String(answer.worker)], { encoding: 'utf8' }).stdout.trim();
