@@ -1,6 +1,7 @@
 import type { McpRequest } from './mcp';
 import type { AgentRequest } from './agents';
 import type { OrganizationProjectRequest } from './organizationProjects';
+import type { OnboardingRequest } from './onboarding';
 export type ProjectType = 'python' | 'vite_react';
 export type ProjectAction = 'sync' | 'sdk-status' | 'update-sdk' | 'update-agents' | 'install-skills' | 'skills-sync' | 'install' | 'env-cleanup' | 'open-folder' | 'signed-terminal';
 /**
@@ -9,7 +10,7 @@ export type ProjectAction = 'sync' | 'sdk-status' | 'update-sdk' | 'update-agent
  */
 export type RetiredProjectAction = 'freeze-env';
 type BackendSelection = { backend?: string };
-export type ActionRequest = McpRequest | AgentRequest | OrganizationProjectRequest
+export type ActionRequest = McpRequest | AgentRequest | OrganizationProjectRequest | OnboardingRequest
   | (BackendSelection & { action: 'login' | 'logout' | 'refresh-token' })
   | (BackendSelection & { action: 'auth-status'; check?: boolean })
   | (BackendSelection & { action: 'repositories' })
@@ -25,7 +26,12 @@ export type ActionRequest = McpRequest | AgentRequest | OrganizationProjectReque
 
 export type ErrorCode = 'CURRENT_DIRECTORY_UNAVAILABLE' | 'INVALID_REQUEST' | 'NOT_AUTHENTICATED' | 'AUTH_REJECTED' | 'FORBIDDEN' | 'STORE_UNAVAILABLE' | 'STORE_ERROR' | 'PERSISTENCE_FAILED' | 'BACKEND_UNREACHABLE' | 'API_ERROR' | 'MCP_TOOL_ERROR' | 'BROWSER_FAILED' | 'LOGIN_TIMEOUT' | 'INVALID_CALLBACK' | 'PROJECT_NOT_FOUND' | 'INVALID_GIT_CONTEXT' | 'PROJECT_TYPE_REQUIRED' | 'BACKEND_MISMATCH' | 'MISSING_PREREQUISITE' | 'UNSUPPORTED_ACTION' | 'PROJECT_BUSY' | 'PROCESS_FAILED' | 'PROCESS_TIMEOUT' | 'CANCELLED' | 'INTERNAL_ERROR';
 export class ToolingError extends Error {
-  constructor(public readonly code: ErrorCode, message: string) { super(message); this.name = 'ToolingError'; }
+  /** The backend's HTTP status, for a backend answer other than 401 and 403 (those have their own codes). */
+  readonly httpStatus?: number;
+  constructor(public readonly code: ErrorCode, message: string, details: { httpStatus?: number } = {}) {
+    super(message); this.name = 'ToolingError';
+    if (details.httpStatus !== undefined) this.httpStatus = details.httpStatus;
+  }
 }
 export type SessionStatus = {
   backend: string;

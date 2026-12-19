@@ -3,6 +3,7 @@ import type { PlatformAgent } from './agents';
 import type { EnvironmentSummary } from './environments';
 import type { OrganizationEnvironment, OrganizationProjectPage } from './organizationProjects';
 import type { ProjectToolCatalogView, ProjectToolResult } from './projectTools';
+import type { OnboardingChecklist } from './onboarding';
 
 export type McpConnection = {
   backend: string; resource_release_uid: string; name?: string; display_name?: string; code_repository_branch_uid?: string;
@@ -31,6 +32,9 @@ export type DiscoveryResultMap = {
   'mcp-tools': McpCatalog;
   'mcp-catalog': ProjectToolCatalogView;
   'mcp-tool-call': ProjectToolResult;
+  'onboarding': OnboardingChecklist;
+  'onboarding-step': OnboardingChecklist;
+  'onboarding-link': { url: string };
 };
 export type ActionData<R extends ActionRequest> = R extends { action: infer A }
   ? A extends keyof DiscoveryResultMap ? DiscoveryResultMap[A] : unknown : unknown;

@@ -200,7 +200,7 @@ const available = await devtools.dispatch({ action: 'mcp-discover', ...scope, en
 - `mcp-environments` and `organization-environments` share one bounded `listEnvironments`
   loader: duplicate rows, changing totals, premature empty pages and directories over
   10,000 entries are refused.
-- MCP, agent and organization-project actions accept `expectedAccount`. The built-in
+- MCP, agent, organization-project and onboarding actions accept `expectedAccount`. The built-in
   session verifies the credential actually used for requests and retries, rejects a
   different account and discards responses when the selected credentials change during a
   read. `bindSessionAccount(session, backend, expectedAccount)` gives public domain
@@ -298,6 +298,8 @@ blocks to Messages API blocks and spawns one worker per action.
   repositories-folder resolution and environment-scoped MCP actions.
 - [Shared desktop transport](docs/shared-desktop-transport.md): the per-user worker that
   hosts with one process per chat use to share HTTP connections, reads and token renewal.
+- [Onboarding checklist](docs/onboarding.md): the platform's guided onboarding checklist, read
+  and changed as the person, with the words of every known step, and opening Command Center.
 - [Deployments and releases](docs/deployments.md): deployment runs, release history and
   stats, the active-run check, waiting for a run, and the polling rules hosts follow.
 - [Plugin programs](docs/plugin-programs.md): the launcher the plugins run their entry points

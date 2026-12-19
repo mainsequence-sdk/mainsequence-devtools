@@ -200,7 +200,7 @@ export class MachineSessionService implements SessionService {
           : `The backend ${backend} denied ${method} ${apiPath} (HTTP 403): the signed-in account does not have permission for it.`);
       }
       // The backend's own title and detail say why ("Cloud tenancy required: …"); the status alone does not.
-      if (!response.ok) throw new ToolingError('API_ERROR', failedResponse(await responseProblem(response), `The backend ${backend}`, `returned HTTP ${response.status}`, `${method} ${apiPath}`));
+      if (!response.ok) throw new ToolingError('API_ERROR', failedResponse(await responseProblem(response), `The backend ${backend}`, `returned HTTP ${response.status}`, `${method} ${apiPath}`), { httpStatus: response.status });
       if (apiPath === '/mcp') return await readMcpResponse(response, body as Record<string, unknown>, 'platform MCP ' + backend) as T;
       if (response.status === 204) return undefined as T;
       try { return await response.json() as T; } catch { throw new ToolingError('API_ERROR', 'The backend returned an invalid JSON response.'); }
