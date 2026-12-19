@@ -10,6 +10,7 @@ import { bindSessionAccount } from './accountScope';
 import type { ActionData } from './discoveryTypes';
 import { currentDirectory } from './workingDirectory';
 import { createProjectToolCatalog, projectToolResult, type ProjectToolCatalogView, type ProjectToolScope } from './projectTools';
+import { OnboardingClient, isOnboardingAction, openCommandCenter, runOnboardingAction, validateOnboardingRequest, type OnboardingRequest } from './onboarding';
 
 const UUID = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
 /** Names when the saved login ends, or ended, so a person reading the summary knows to sign in. */
@@ -55,6 +56,16 @@ export function createDevTools(options: ConstructorParameters<typeof MachineSess
         else throw new ToolingError('INVALID_REQUEST', 'Unknown organization project action.');
         if (input.expectedAccount !== undefined) await scoped.status(backend, true);
         return safeResult({ schemaVersion: 1, action, status: 'success', summary: input.action === 'organization-project-setup' ? 'Project checkouts are prepared on their assigned branches. Open the workspace in your editor and grant access to its repositories.' : 'Projects loaded.', data });
+      }
+      if (isOnboardingAction(action)) {
+        // The person's checklist is not scoped to an environment: it shows before one is chosen.
+        const input = request as OnboardingRequest;
+        if (input.action === 'onboarding-link') return safeResult({ schemaVersion: 1, action, ...await openCommandCenter(input.commandCenterUrl, host) });
+        const backend = await resolveBackend(request.backend, undefined, env);
+        const scoped = await bindSessionAccount(session, backend, input.expectedAccount);
+        const result = await runOnboardingAction(input, new OnboardingClient(scoped, backend, options.signal));
+        if (input.expectedAccount !== undefined) await scoped.status(backend, true);
+        return safeResult({ schemaVersion: 1, action, ...result });
       }
       if (isAgentAction(action)) {
         const backend = await resolveBackend(request.backend, undefined, env);
@@ -147,6 +158,7 @@ export function validateRequest(request: ActionRequest): void {
     if (request.backend !== undefined && typeof request.backend !== 'string') throw new ToolingError('INVALID_REQUEST', 'Backend must be a URL string.');
     return;
   }
+  if (request && isOnboardingAction(request.action)) { validateOnboardingRequest(request as OnboardingRequest); return; }
   if (request && isAgentAction(request.action)) {
     if (request.backend !== undefined && typeof request.backend !== 'string') throw new ToolingError('INVALID_REQUEST', 'Backend must be a URL string.');
     return;
