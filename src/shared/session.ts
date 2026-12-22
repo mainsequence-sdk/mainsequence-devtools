@@ -203,7 +203,11 @@ export class MachineSessionService implements SessionService {
       if (!response.ok) throw new ToolingError('API_ERROR', failedResponse(await responseProblem(response), `The backend ${backend}`, `returned HTTP ${response.status}`, `${method} ${apiPath}`), { httpStatus: response.status });
       if (apiPath === '/mcp') return await readMcpResponse(response, body as Record<string, unknown>, 'platform MCP ' + backend) as T;
       if (response.status === 204) return undefined as T;
-      try { return await response.json() as T; } catch { throw new ToolingError('API_ERROR', 'The backend returned an invalid JSON response.'); }
+      const text = await response.text();
+      // A write can succeed with nothing to return: adding a deploy key answers 200 with an empty body.
+      // An empty read is still an error, since its caller needs the data.
+      if (method !== 'GET' && !text.trim()) return undefined as T;
+      try { return JSON.parse(text) as T; } catch { throw new ToolingError('API_ERROR', 'The backend returned an invalid JSON response.'); }
     } catch (error) {
       if (this.options.signal?.aborted) throw new ToolingError('CANCELLED', 'The action was cancelled.');
       if (error instanceof ToolingError) throw error;

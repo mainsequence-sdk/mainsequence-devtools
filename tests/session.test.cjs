@@ -252,3 +252,18 @@ test('per-request timeout accommodates the advertised agent deadline and rejects
   }
   assert.equal(calls.length, count);
 });
+
+test('a write that succeeds with an empty body is a success, and an unreadable reply is still an error', async () => {
+  const backend = 'https://fixture.example';
+  const reply = (body, status = 200) => new MachineSessionService(createNodeHost(), {
+    env: { MAINSEQUENCE_ENDPOINT: backend, MAINSEQUENCE_ACCESS_TOKEN: 'fixture-process-access' }, store: null,
+    fetch: async () => new Response(body, { status }),
+  });
+  for (const [body, status] of [[null, 200], ['', 201], ['\n', 200], [null, 204]]) {
+    assert.equal(await reply(body, status).request(backend, 'POST', '/api/v1/fixture/', {}), undefined);
+  }
+  assert.deepEqual(await reply('{"uid":"one"}').request(backend, 'POST', '/api/v1/fixture/', {}), { uid: 'one' });
+  const unreadable = { code: 'API_ERROR', message: 'The backend returned an invalid JSON response.' };
+  await assert.rejects(reply('<html></html>').request(backend, 'POST', '/api/v1/fixture/', {}), unreadable);
+  await assert.rejects(reply(null).request(backend, 'GET', '/api/v1/fixture/'), unreadable);
+});
