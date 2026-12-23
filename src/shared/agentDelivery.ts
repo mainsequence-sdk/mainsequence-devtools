@@ -245,8 +245,19 @@ export class AgentDelivery {
       // Explicit recovery may repeat preparation when the durable marker proves no send began.
       // Ambiguous transport failures remain uncertain and are never eligible.
       if (r.state !== 'pending' && !(r.state === 'failed' && r.sendAttempts === 0)) return false;
-      if (Object.values(state.requests).some(other => other.requestId !== requestId && other.agentUid === r.agentUid && other.environmentUid === r.environmentUid && ['preparing','sending','uncertain'].includes(other.state))) {
-        throw new ToolingError('PROJECT_BUSY', 'This agent conversation has a running or uncertain delivery. Recover its existing request before sending another.');
+      // The guard covers one conversation: its handle already names the chat, environment, agent and
+      // conversation key, and a task continuation keeps the handle of the task it continues.
+      const unresolved = Object.values(state.requests).filter(other => other.requestId !== requestId && ['preparing','sending','uncertain'].includes(other.state));
+      const blocking = unresolved.filter(other => other.handleId === r.handleId);
+      if (blocking.some(other => other.state === 'uncertain')) {
+        throw new ToolingError('PROJECT_BUSY', 'An earlier message in this agent conversation has an uncertain delivery, so nothing more can be sent in it. Do not resend that message. A different message can be sent in a new conversation with this agent.');
+      }
+      if (blocking.length) {
+        throw new ToolingError('PROJECT_BUSY', 'This agent conversation has a running delivery. Wait for its existing request to finish before sending another.');
+      }
+      // A new conversation must not become a way to resend a message that may already have arrived.
+      if (unresolved.some(other => other.agentUid === r.agentUid && other.environmentUid === r.environmentUid && other.message.trim() === r.message.trim())) {
+        throw new ToolingError('PROJECT_BUSY', 'This same message to this agent has a running or uncertain delivery in another conversation. Read the status of that request; do not resend it.');
       }
       r.state = 'preparing'; r.owner = owner; delete r.reason; return true;
     });

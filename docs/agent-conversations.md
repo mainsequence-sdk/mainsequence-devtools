@@ -111,7 +111,13 @@ Deleting these files removes recovery history and must not be used to retry a se
 
 Explicit recovery of failed preparation (including an agent-send preflight failure that proves `a2a.send_message` was never called) with zero dispatch attempts reuses the same request and stable session handle. After process loss, preparation can also resume through that handle. Loss during
 dispatch becomes `uncertain`: the same request and further sends in that agent
-conversation are blocked. The platform currently supplies no authoritative
+conversation are blocked. A conversation is one session handle: the chat, environment,
+agent and optional `conversationKey`; a task continuation keeps the handle of its task.
+Other conversations with the same agent are not blocked, so a different message can go
+in a new one, under a new `conversationKey`. The same text to the same agent and
+environment stays blocked in every conversation of the chat while an earlier copy is
+running or uncertain, because sending it again could deliver it twice.
+The platform currently supplies no authoritative
 direct-message reconciliation receipt. This provides at-most-once client dispatch,
 not a distributed exactly-once guarantee or automatic retry after ambiguous failure.
 Completed receipts survive process restart and can be returned to native chat again.
