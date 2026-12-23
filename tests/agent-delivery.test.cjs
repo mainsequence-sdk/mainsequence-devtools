@@ -149,3 +149,55 @@ test('Talk prepares the same durable handle without sending an introductory mess
  const f=await fixture(t),key=randomUUID(),prepared=await f.api.prepare(scope,{environmentUid:env,agentUid:agent,conversationKey:key});assert.equal(prepared.ready,true);assert.equal(f.sends().length,0);
  const saved=await f.api.stage(scope,f.draft({conversationKey:key}));assert.equal(saved.handleId,prepared.handleId);
 });
+const lost={status:'failure',summary:'Transport lost',effects:{state:'partial-or-uncertain'}};
+test('an uncertain delivery blocks its own conversation, not a different message in another one',async t=>{
+ const f=await fixture(t),key=randomUUID();f.state.sendFailure=lost;
+ const old=await f.api.stage(scope,f.draft({conversationKey:key}));assert.equal((await f.api.deliver(scope,old.requestId)).state,'uncertain');
+ delete f.state.sendFailure;
+ const same=await f.api.stage(scope,f.draft({conversationKey:key,message:'Same conversation'}));
+ await assert.rejects(f.api.deliver(scope,same.requestId),{code:'PROJECT_BUSY',message:/new conversation/});
+ for(const extra of [{conversationKey:randomUUID()},{}]){
+  const next=await f.api.stage(scope,f.draft({message:'Unrelated question '+(extra.conversationKey??''),...extra}));assert.notEqual(next.handleId,old.handleId);
+  assert.equal((await f.service().deliver(scope,next.requestId)).state,'delivered');
+ }
+ assert.equal((await f.api.deliver(scope,old.requestId)).state,'uncertain');
+ assert.equal(f.sends().filter(c=>c.messageId===old.requestId).length,1);assert.equal(f.sends().length,3);
+});
+test('a new conversation cannot resend the text of a running or uncertain message',async t=>{
+ const f=await fixture(t),first=await f.api.stage(scope,f.draft());let release,started;
+ f.state.gate=new Promise(r=>release=r);const sent=new Promise(r=>started=r);f.state.started=started;f.state.sendFailure=lost;
+ const pending=f.api.deliver(scope,first.requestId);await sent;
+ const copy=await f.api.stage(scope,f.draft({conversationKey:randomUUID(),message:' A harmless fixture question\n'}));assert.notEqual(copy.requestId,first.requestId);
+ await assert.rejects(f.api.deliver(scope,copy.requestId),{code:'PROJECT_BUSY',message:/same message/});
+ release();assert.equal((await pending).state,'uncertain');delete f.state.sendFailure;
+ await assert.rejects(f.api.deliver(scope,copy.requestId),{code:'PROJECT_BUSY',message:/same message/});
+ const saved=await f.api.get(scope,copy.requestId);assert.equal(saved.state,'pending');assert.equal(saved.sendAttempts,0);assert.equal(f.sends().length,1);
+});
+test('conversations deliver independently while one is running; its own next message waits',async t=>{
+ const f=await fixture(t),first=await f.api.stage(scope,f.draft());let release,started;
+ f.state.gate=new Promise(r=>release=r);const sent=new Promise(r=>started=r);f.state.started=started;
+ const pending=f.api.deliver(scope,first.requestId);await sent;delete f.state.gate;
+ const same=await f.api.stage(scope,f.draft({message:'Next in this conversation'}));
+ await assert.rejects(f.api.deliver(scope,same.requestId),{code:'PROJECT_BUSY',message:/running delivery/});
+ const other=await f.api.stage(scope,f.draft({message:'Another conversation',conversationKey:randomUUID()}));
+ assert.equal((await f.api.deliver(scope,other.requestId)).state,'delivered');assert.equal((await f.api.get(scope,first.requestId)).state,'sending');
+ release();assert.equal((await pending).state,'delivered');assert.equal((await f.api.deliver(scope,same.requestId)).state,'delivered');
+});
+test('an uncertain task continuation blocks its task conversation only',async t=>{
+ const directory=await fs.mkdtemp(path.join(os.tmpdir(),'ms-continue-'));t.after(()=>fs.rm(directory,{recursive:true,force:true}));
+ const sends=[];let failure;
+ const api=new AgentDelivery({directory,createDispatch:()=>async r=>{
+  if(r.action==='auth-status')return ok({authenticated:true,username:scope.account});
+  if(r.action==='agent-get')return ok({agent:{uid:agent,name:'Task agent',responseKinds:['task']}});
+  if(r.action==='agent-session')return ok({sessionUid:session});if(r.action==='agent-readiness')return ok({ready:true});
+  sends.push(r);return failure||ok({responseKind:'task',taskUid:r.taskUid??randomUUID(),sessionUid:session,status:'working',eventCursor:1,terminal:false});
+ }});
+ const stage=(message,extra={})=>api.stage(scope,{requestId:randomUUID(),environmentUid:env,agentUid:agent,message,responseKind:'task',...extra});
+ const task=await stage('Start',{conversationKey:randomUUID()});assert.equal((await api.deliver(scope,task.requestId)).state,'delivered');
+ const more=await stage('Continue',{taskRequestId:task.requestId});assert.equal(more.handleId,task.handleId);
+ failure=lost;assert.equal((await api.deliver(scope,more.requestId)).state,'uncertain');failure=undefined;
+ const again=await stage('Continue differently',{taskRequestId:task.requestId});await assert.rejects(api.deliver(scope,again.requestId),{code:'PROJECT_BUSY'});
+ const keyed=await stage('Same conversation',{conversationKey:task.conversationKey});await assert.rejects(api.deliver(scope,keyed.requestId),{code:'PROJECT_BUSY'});
+ const other=await stage('Separate task',{conversationKey:randomUUID()});assert.equal((await api.deliver(scope,other.requestId)).state,'delivered');
+ assert.deepEqual(sends.map(s=>s.messageId),[task.requestId,more.requestId,other.requestId]);
+});
