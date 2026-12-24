@@ -4,6 +4,7 @@ import type { EnvironmentSummary } from './environments';
 import type { OrganizationEnvironment, OrganizationProjectPage } from './organizationProjects';
 import type { ProjectToolCatalogView, ProjectToolResult } from './projectTools';
 import type { OnboardingChecklist } from './onboarding';
+import type { InsightsStatus } from './insights';
 
 export type McpConnection = {
   backend: string; resource_release_uid: string; name?: string; display_name?: string; code_repository_branch_uid?: string;
@@ -35,6 +36,7 @@ export type DiscoveryResultMap = {
   'onboarding': OnboardingChecklist;
   'onboarding-step': OnboardingChecklist;
   'onboarding-link': { url: string };
+  'insights': InsightsStatus;
 };
 export type ActionData<R extends ActionRequest> = R extends { action: infer A }
   ? A extends keyof DiscoveryResultMap ? DiscoveryResultMap[A] : unknown : unknown;
