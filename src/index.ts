@@ -55,9 +55,9 @@ export { readOrganizationProjectWorkspace } from './shared/organizationProjectWo
 
 export { parseArguments, tokenizeCommand, HELP } from './shared/arguments';
 
-export { OnboardingClient, parseOnboardingChecklist, onboardingSummary, commandCenterAppUrl, knownOnboardingStep, isOnboardingAction,
-  ONBOARDING_ACTIONS, ONBOARDING_STATUSES, ONBOARDING_SCOPES, ONBOARDING_PLACES, ONBOARDING_COMPLETED_HOWS, ONBOARDING_STEP_ACTIONS } from './shared/onboarding';
-export type { OnboardingChecklist, OnboardingStep, OnboardingRequest, OnboardingStatus, OnboardingScope, OnboardingPlace, OnboardingCompletedHow, OnboardingStepAction } from './shared/onboarding';
+export { OnboardingClient, parseOnboardingChecklist, onboardingSummary, commandCenterAppUrl, isOnboardingAction,
+  ONBOARDING_ACTIONS, ONBOARDING_STEP_ACTIONS } from './shared/onboarding';
+export type { OnboardingChecklist, OnboardingTutorial, OnboardingStep, OnboardingRequest } from './shared/onboarding';
 
 export { createAgentAssets, stillAgentPng } from './shared/agentAssets';
 export type { AgentAsset } from './shared/agentAssets';
