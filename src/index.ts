@@ -55,9 +55,9 @@ export { readOrganizationProjectWorkspace } from './shared/organizationProjectWo
 
 export { parseArguments, tokenizeCommand, HELP } from './shared/arguments';
 
-export { OnboardingClient, parseOnboardingChecklist, onboardingSummary, commandCenterAppUrl, knownOnboardingStep, isOnboardingAction,
-  ONBOARDING_ACTIONS, ONBOARDING_STATUSES, ONBOARDING_SCOPES, ONBOARDING_PLACES, ONBOARDING_COMPLETED_HOWS, ONBOARDING_STEP_ACTIONS } from './shared/onboarding';
-export type { OnboardingChecklist, OnboardingStep, OnboardingRequest, OnboardingStatus, OnboardingScope, OnboardingPlace, OnboardingCompletedHow, OnboardingStepAction } from './shared/onboarding';
+export { OnboardingClient, parseOnboardingChecklist, onboardingSummary, commandCenterAppUrl, isOnboardingAction,
+  ONBOARDING_ACTIONS, ONBOARDING_STEP_ACTIONS } from './shared/onboarding';
+export type { OnboardingChecklist, OnboardingTutorial, OnboardingStep, OnboardingRequest } from './shared/onboarding';
 
 // Main Sequence insights: the person's choice, the project's skills and the words every host gives its model.
 export { insightsContext, insightsInstruction, findInsightsProject, readInsightsPreference, writeInsightsPreference, insightsPreferencePath, isInsightsAction,

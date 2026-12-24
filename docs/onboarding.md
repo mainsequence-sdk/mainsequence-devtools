@@ -10,7 +10,7 @@ for the hosts, as the signed-in person.
 | Action | Does | Answer |
 | --- | --- | --- |
 | `onboarding` | Reads `GET /api/v1/onboarding/` | The checklist |
-| `onboarding-step` | Posts `{"action": stepAction}` to `POST /api/v1/onboarding/steps/{stepKey}/`; `stepAction` is `mark_done`, `turn_off`, `turn_on` or `redo` | The whole checklist again |
+| `onboarding-step` | Posts `{"action": stepAction}` to `POST /api/v1/onboarding/steps/{stepKey}/`; `stepAction` is one of the step's `actions` | The whole checklist again |
 | `onboarding-link` | Opens Command Center at its app root (`/app`) from the host's `commandCenterUrl` | `{ url }` |
 
 `onboarding` and `onboarding-step` accept `backend` and `expectedAccount` like the other
@@ -30,47 +30,56 @@ other than 401 and 403 keep the HTTP status as `ToolingError.httpStatus`.
 {
   "steps": [
     {
-      "key": "connect_cloud", "scope": "organization", "place": "command_center",
-      "status": "in_progress", "turnedOff": false, "completedAt": null, "completedHow": null,
-      "number": 2, "title": "Connect your organization's cloud",
-      "description": "The products run in a cloud account your organization owns.",
-      "label": "In progress", "scopeLabel": "Organization", "placeLabel": "In Command Center",
-      "actions": [{ "action": "mark_done", "label": "Mark as done" }, { "action": "turn_off", "label": "Turn off" }]
+      "key": "run_migration_job", "scope": "user", "place": "harness",
+      "status": "todo", "turnedOff": false, "completedAt": null, "completedHow": null,
+      "tutorial": "own_project", "answer": null, "repositoryName": "example-tutorial",
+      "number": 5, "title": "Run migration job", "description": null,
+      "label": "Todo", "scopeLabel": "User", "placeLabel": null,
+      "actions": [{ "action": "mark_done", "label": "Mark done" }, { "action": "turn_off", "label": "Turn off" }]
     }
   ],
-  "done": 1, "total": 2, "currentStepKey": "connect_cloud", "settled": false
+  "tutorials": [
+    { "key": "own_project", "title": "Own project", "number": 3, "stepKeys": ["run_migration_job"], "done": 0, "total": 1, "settled": false }
+  ],
+  "done": 4, "total": 5, "currentStepKey": "run_migration_job", "currentTutorialKey": "own_project",
+  "settled": false, "unreadable": 0
 }
 ```
 
-- `scope` is `user` (the person's own step, under "You") or `organization` (done once for the
-  whole Organization, under "Organization").
-- `place` is where the person does the step: `command_center`, or `harness`, their code
-  assistant through a MainSequence plugin, whichever plugin it is.
-- `status` is `todo`, `in_progress`, `failed` or `done`; `completedHow` is `recorded` (the
-  platform saw the action), `marked` (the person marked it) or null.
-- The steps keep the platform's order. Devtools adds the words of every step it knows, the
-  same words as Command Center's, and leaves out a step it does not know or cannot read (an
-  unknown `place` or `status`, for example), as Command Center does. `number` is the step's
-  place among the steps shown.
-- `label` is what the status mark says: the status, or "Turned off" whenever the step is
-  turned off. `placeLabel` is "In Command Center" for a `command_center` step and null for a
-  step done in the code assistant: a step done where it is shown says nothing about where.
-- `actions` are the person's actions in the step's state: Mark as done and Turn off while it
-  is pending, Redo once done, Turn on while turned off.
-- `done` and `total` count the steps that are not turned off. `currentStepKey` is the first
-  step that is neither done nor turned off, else the last step. `settled` is true when every
-  step is done or turned off.
+(The other steps and tutorials are left out of this example.)
 
-The result's `summary` says the same in one line, such as "1 of 2 onboarding steps done.
-Next: step 2, Connect your organization's cloud, done in Command Center.", so a model can
-repeat it.
+- Every step the platform sends is kept, in the platform's order, also one devtools has never
+  heard of. `number` is its place in the whole checklist.
+- `title` and `description` are the platform's. Devtools has no words of its own: without them,
+  `title` is the key made readable and `description` is null.
+- `tutorials` are the sets of steps on one subject, in the order the platform first names them,
+  each with its own `done`, `total` and `settled`. The title comes from the platform, else
+  from the key; it is null for steps the platform sends without a tutorial. `tutorial` on a step is null when the platform names none.
+- `scope`, `place` and `status` are the platform's values, also ones devtools has never heard of.
+  `place` is `command_center`, or `harness`: the person's code assistant through a MainSequence
+  plugin. Only the status `done` counts as done.
+- `completedHow` is `recorded` (the platform saw the action), `marked` (the person marked it) or null.
+- `answer` is the answer to the step's question, and `repositoryName` the repository the step is
+  done in; both are null when there is none.
+- `label`, `scopeLabel` and `placeLabel` are the platform's `status_label`, `scope_label` and
+  `place_label`, else the value made readable. `placeLabel` is null for a `harness` step without one.
+- `actions` are the platform's. While it lists none, they are the ones its step route takes in the
+  step's state, named by their keys: Mark done and Turn off while it is pending, Redo once done,
+  Turn on while turned off.
+- `done` and `total` count the steps that are not turned off. `currentStepKey` is the
+  platform's `current_step_key`, else the first step neither done nor turned off, else the last.
+- `unreadable` counts the steps this version cannot read, such as one without a `status`. `settled` is true when every step is done or turned off and none is unreadable.
+
+The result's `summary` says the same in one line, such as "3 of 5 onboarding steps done. Next:
+Own project, step 2 of 3, Run migration job, in the repository example-tutorial, done here in
+the code assistant.", so a model can repeat it.
 
 ## What hosts do
 
-- Show every step in one list, in the platform's order, grouped by `scopeLabel` where its
-  first step comes.
-- Guide only the `harness` steps. A `command_center` step is shown under a header of another
-  color with its `placeLabel` and an Open in Command Center control (`onboarding-link`); it is
+- Show the steps under their tutorials, in the platform's order, open at the current one. Never
+  say everything is done unless `settled` is true; when `unreadable` is not 0, say an update is
+  needed to see the rest.
+- Guide only the `harness` steps. A `command_center` step is shown with its `placeLabel` and an Open in Command Center control (`onboarding-link`); it is
   not guided.
 - Offer the step's `actions` on every step. Replace the list with each answer.
 - Read the checklist again when the pane opens or shows the checklist, and after the person

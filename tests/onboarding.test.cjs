@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { createDevTools, createNodeHost, parseOnboardingChecklist, OnboardingClient, ToolingError } = require('../dist');
+const { createDevTools, createNodeHost, parseOnboardingChecklist, onboardingSummary, OnboardingClient, ToolingError } = require('../dist');
 
 const backend = 'https://fixture.example';
 const step = (key, extra = {}) => ({ key, scope: 'user', place: 'command_center', status: 'todo', turned_off: false, completed_at: null, completed_how: null, ...extra });
@@ -33,26 +33,62 @@ function fixture(initial = [step('connect_code_assistant', { status: 'done', com
   return { calls, state, run: (action, args = {}) => devtools.dispatch({ action, backend, ...args }) };
 }
 
-test('the checklist keeps the platform order, adds the words of known steps and leaves out what it cannot read', () => {
+test('every step the platform sends is kept, in its order and tutorial, also one devtools does not know', () => {
+  const done = { status: 'done', completed_at: '2026-12-16T16:30:00Z', completed_how: 'recorded' };
   const checklist = parseOnboardingChecklist(body([
-    step('connect_code_assistant', { status: 'done', completed_at: '2026-12-16T16:30:00Z', completed_how: 'recorded', extra: 'ignored' }),
-    step('a_future_step'),
-    step('connect_cloud', { scope: 'organization', place: 'somewhere_new' }),
-    step('connect_cloud', { scope: 'organization', status: 'in_progress' }),
-    { key: 'connect_cloud' },
-    'not a step',
+    step('connect_code_assistant', { ...done, tutorial: 'platform_setup', extra: 'ignored' }),
+    step('connect_cloud', { ...done, scope: 'organization', tutorial: 'platform_setup' }),
+    step('explore_project', { tutorial: 'projects', turned_off: true }),
+    step('a_future_step', { ...done, tutorial: 'own_project', repository_name: 'example-tutorial', answer: 'own' }),
+    step('run_migration_job', { place: 'harness', tutorial: 'own_project', repository_name: 'example-tutorial' }),
+    step('deploy_tutorial_api', { place: 'harness', tutorial: 'own_project' }),
   ]));
-  assert.deepEqual(checklist.steps.map(s => [s.key, s.number, s.status]), [['connect_code_assistant', 1, 'done'], ['connect_cloud', 2, 'in_progress']]);
-  const [assistant, cloud] = checklist.steps;
-  assert.equal(assistant.title, 'Connect your code assistant');
-  assert.equal(assistant.completedHow, 'recorded');
-  assert.equal(assistant.extra, undefined);
-  assert.deepEqual([cloud.title, cloud.description], ["Connect your organization's cloud", 'The products run in a cloud account your organization owns.']);
-  assert.deepEqual([assistant.scopeLabel, cloud.scopeLabel], ['You', 'Organization']);
-  assert.deepEqual([cloud.label, cloud.placeLabel], ['In progress', 'In Command Center']);
-  assert.deepEqual([checklist.done, checklist.total, checklist.currentStepKey, checklist.settled], [1, 2, 'connect_cloud', false]);
+  assert.deepEqual(checklist.steps.map(s => [s.number, s.title]), [[1, 'Connect code assistant'], [2, 'Connect cloud'],
+    [3, 'Explore project'], [4, 'A future step'], [5, 'Run migration job'], [6, 'Deploy tutorial api']]);
+  assert.deepEqual(checklist.tutorials, [
+    { key: 'platform_setup', title: 'Platform setup', number: 1, stepKeys: ['connect_code_assistant', 'connect_cloud'], done: 2, total: 2, settled: true },
+    { key: 'projects', title: 'Projects', number: 2, stepKeys: ['explore_project'], done: 0, total: 0, settled: true },
+    { key: 'own_project', title: 'Own project', number: 3, stepKeys: ['a_future_step', 'run_migration_job', 'deploy_tutorial_api'], done: 1, total: 3, settled: false },
+  ]);
+  const [assistant, cloud, , future, migration] = checklist.steps;
+  assert.deepEqual([assistant.completedHow, assistant.extra, assistant.repositoryName], ['recorded', undefined, null]);
+  assert.deepEqual([assistant.scopeLabel, cloud.scopeLabel, cloud.placeLabel, migration.placeLabel], ['User', 'Organization', 'Command center', null]);
+  assert.deepEqual([future.description, future.answer, future.repositoryName], [null, 'own', 'example-tutorial']);
+  assert.deepEqual([checklist.done, checklist.total, checklist.currentStepKey, checklist.currentTutorialKey, checklist.settled], [3, 5, 'run_migration_job', 'own_project', false]);
+  assert.equal(onboardingSummary(checklist), '3 of 5 onboarding steps done. Next: Own project, step 2 of 3, Run migration job, in the repository example-tutorial, done here in the code assistant.');
   assert.throws(() => parseOnboardingChecklist(null), error => error instanceof ToolingError && error.code === 'API_ERROR');
   assert.throws(() => parseOnboardingChecklist({ steps: {} }), /could not be read/);
+});
+
+test("a step's words are the platform's, and a step without a title is named by its key", () => {
+  const { steps, tutorials } = parseOnboardingChecklist(body([
+    step('connect_cloud', { tutorial: 'projects', title: 'Bring your cloud', description: 'Why it matters.', tutorial_title: 'First steps' }),
+    step('install_metatables', { tutorial: 'projects', title: ' ', description: 7 }),
+  ]));
+  assert.deepEqual(steps.map(s => [s.title, s.description]), [['Bring your cloud', 'Why it matters.'], ['Install metatables', null]]);
+  assert.deepEqual(tutorials.map(t => t.title), ['First steps']);
+});
+
+test("labels, actions and the current step are the platform's when it sends them", () => {
+  const checklist = parseOnboardingChecklist({ current_step_key: 'second', steps: [
+    step('first'),
+    step('second', { status: 'waiting_for_you', status_label: 'Waiting', place: 'harness', place_label: 'Here', scope_label: 'Yours', actions: [{ action: 'skip', label: 'Skip it' }, { action: 'redo' }, { action: '../x' }, 'no'] }),
+    step('third', { status: 'waiting_for_you', place: 'somewhere_new', actions: [] }),
+  ] });
+  const [, second, third] = checklist.steps;
+  assert.deepEqual([second.label, second.placeLabel, second.scopeLabel], ['Waiting', 'Here', 'Yours']);
+  assert.deepEqual(second.actions, [{ action: 'skip', label: 'Skip it' }, { action: 'redo', label: 'Redo' }]);
+  assert.deepEqual([third.label, third.placeLabel, third.actions], ['Waiting for you', 'Somewhere new', []]);
+  assert.deepEqual([checklist.currentStepKey, checklist.done, checklist.settled, checklist.unreadable], ['second', 0, false, 0]);
+  // Without tutorials there is one group, and it has no made-up title.
+  assert.deepEqual(checklist.tutorials.map(item => [item.key, item.title]), [[null, null]]);
+});
+
+test('a step that cannot be read is counted, and the checklist never says everything is done', () => {
+  const checklist = parseOnboardingChecklist(body([step('connect_cloud', { status: 'done' }), step('run_market_job', { status: null }), step('later', { turned_off: 'no' }), { key: 'x' }, 'not a step']));
+  assert.deepEqual([checklist.steps.length, checklist.unreadable, checklist.settled], [1, 4, false]);
+  assert.equal(onboardingSummary(checklist), '1 of 1 onboarding steps done. 4 more could not be read by this version of the MainSequence tools; update them.');
+  assert.match(onboardingSummary(parseOnboardingChecklist(body(['not a step']))), /No onboarding step can be shown\. 1 more/);
 });
 
 test('a step offers the actions of its state, and a turned-off step leaves the count', () => {
@@ -63,21 +99,21 @@ test('a step offers the actions of its state, and a turned-off step leaves the c
   const [assistant, cloud] = checklist.steps;
   assert.deepEqual(assistant.actions, [{ action: 'turn_on', label: 'Turn on' }]);
   assert.equal(assistant.label, 'Turned off');
-  assert.deepEqual(cloud.actions.map(a => a.label), ['Mark as done', 'Turn off']);
+  assert.deepEqual(cloud.actions.map(a => a.label), ['Mark done', 'Turn off']);
   // A step done in the code assistant says nothing about where it is done.
   assert.equal(cloud.placeLabel, null);
   assert.deepEqual([checklist.done, checklist.total, checklist.currentStepKey], [0, 1, 'connect_cloud']);
   const done = parseOnboardingChecklist(body([step('connect_cloud', { status: 'done' })]));
   assert.deepEqual(done.steps[0].actions, [{ action: 'redo', label: 'Redo' }]);
   assert.deepEqual([done.currentStepKey, done.settled], ['connect_cloud', true]);
-  assert.deepEqual(parseOnboardingChecklist(body([])), { steps: [], done: 0, total: 0, currentStepKey: null, settled: true });
+  assert.deepEqual(parseOnboardingChecklist(body([])), { steps: [], tutorials: [], done: 0, total: 0, currentStepKey: null, currentTutorialKey: null, settled: true, unreadable: 0 });
 });
 
 test('onboarding reads the checklist as the bound account, with a summary a model can repeat', async () => {
   const f = fixture();
   const result = await f.run('onboarding', { expectedAccount: 'fixture' });
   assert.equal(result.status, 'success');
-  assert.equal(result.summary, "1 of 2 onboarding steps done. Next: step 2, Connect your organization's cloud, done in Command Center.");
+  assert.equal(result.summary, "1 of 2 onboarding steps done. Next: step 2, Connect cloud (Command center).");
   assert.equal(result.data.steps.length, 2);
   assert.deepEqual(f.calls.filter(c => c.path === '/api/v1/onboarding/').map(c => c.method), ['GET']);
   assert.doesNotMatch(JSON.stringify(result), /synthetic-secret/);
@@ -119,7 +155,7 @@ test('other backend answers pass through: no Organization is FORBIDDEN, and the 
 
 test('requests are checked before anything is sent', async () => {
   const f = fixture();
-  for (const args of [{ stepKey: '../users', stepAction: 'mark_done' }, { stepKey: 'connect_cloud', stepAction: 'delete' }, { stepAction: 'mark_done' }]) {
+  for (const args of [{ stepKey: '../users', stepAction: 'mark_done' }, { stepKey: 'connect_cloud', stepAction: '../delete' }, { stepAction: 'mark_done' }]) {
     const result = await f.run('onboarding-step', args);
     assert.deepEqual([result.status, result.error.code], ['failure', 'INVALID_REQUEST']);
   }

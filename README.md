@@ -309,7 +309,7 @@ blocks to Messages API blocks and spawns one worker per action.
 - [Shared desktop transport](docs/shared-desktop-transport.md): the per-user worker that
   hosts with one process per chat use to share HTTP connections, reads and token renewal.
 - [Onboarding checklist](docs/onboarding.md): the platform's guided onboarding checklist, read
-  and changed as the person, with the words of every known step, and opening Command Center.
+  and changed as the person, every step it sends, and opening Command Center.
 - [Insights mode](docs/insights.md): the person's on/off choice, the detection of a
   project's installed skills, and the instruction and skill text every host gives its model.
 - [Deployments and releases](docs/deployments.md): deployment runs, release history and
