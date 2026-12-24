@@ -6,61 +6,80 @@ import { requireBackend } from './session';
  *
  * The platform decides which steps a person sees, their order, where each is done and whether it
  * is done: `GET /api/v1/onboarding/` returns them, and `POST /api/v1/onboarding/steps/{key}/`
- * changes one and returns the whole checklist again. The platform sends no words. Devtools adds
- * the words of every step it knows, the same as Command Center's, so that every host and its
- * model say the same thing; a step it does not know is left out, as Command Center leaves it out.
+ * changes one and returns the whole checklist again. Every step the platform sends is kept, in its
+ * order and under its tutorial: a step devtools has never heard of is shown, never left out. Its
+ * words are the platform's: devtools has none of its own, and names a step sent without a title by its key.
  */
 
-export const ONBOARDING_STATUSES = ['todo', 'in_progress', 'failed', 'done'] as const;
-export const ONBOARDING_SCOPES = ['organization', 'user'] as const;
-/** Where the person does the step: in Command Center, or in their code assistant through a MainSequence plugin. */
-export const ONBOARDING_PLACES = ['command_center', 'harness'] as const;
-export const ONBOARDING_COMPLETED_HOWS = ['recorded', 'marked'] as const;
+/** The actions the platform's step route takes without further input. */
 export const ONBOARDING_STEP_ACTIONS = ['mark_done', 'turn_off', 'turn_on', 'redo'] as const;
-
-export type OnboardingStatus = (typeof ONBOARDING_STATUSES)[number];
-export type OnboardingScope = (typeof ONBOARDING_SCOPES)[number];
-export type OnboardingPlace = (typeof ONBOARDING_PLACES)[number];
-export type OnboardingCompletedHow = (typeof ONBOARDING_COMPLETED_HOWS)[number];
-export type OnboardingStepAction = (typeof ONBOARDING_STEP_ACTIONS)[number];
 
 export type OnboardingStep = {
   key: string;
-  scope: OnboardingScope;
-  place: OnboardingPlace;
-  status: OnboardingStatus;
+  /** Whose step it is, as the platform says it: `user` or `organization`. */
+  scope: string;
+  /** Where the person does it: `command_center`, or `harness`, their code assistant through a MainSequence plugin. */
+  place: string;
+  /** As the platform says it, also one devtools has never heard of. Only `done` counts as done. */
+  status: string;
   turnedOff: boolean;
   completedAt: string | null;
-  completedHow: OnboardingCompletedHow | null;
-  /** The step's place in the checklist, from 1, among the steps devtools knows. */
+  completedHow: string | null;
+  /** The step's place in the whole checklist, from 1. */
   number: number;
+  /** The key of the tutorial it belongs to; null when the platform names none. */
+  tutorial: string | null;
   title: string;
-  description: string;
-  /** What the step's status mark says: its status, or "Turned off" whenever it is turned off. */
+  /** Why the person does it; null when the platform sends none. */
+  description: string | null;
+  /** The answer to the step's question; null before one and on a step that asks none. */
+  answer: string | null;
+  /** The repository the step is done in; null when it has none. */
+  repositoryName: string | null;
+  /** What the step's status mark says: the platform's label, else its status made readable. */
   label: string;
-  /** The heading of its section: "You" for the person's own steps, "Organization" for the Organization's. */
+  /** The platform's label for `scope`, else its value made readable. */
   scopeLabel: string;
-  /** Where it is done when that is not the code assistant ("In Command Center"); null for a step done in the code assistant. */
+  /** The platform's label for `place`, else its value made readable; null for a step done in the code assistant without one. */
   placeLabel: string | null;
   /** The person's actions for the step in its state, in the order to show them. */
-  actions: { action: OnboardingStepAction; label: string }[];
+  actions: { action: string; label: string }[];
+};
+
+/** One tutorial: the steps on one subject, with its own progress. */
+export type OnboardingTutorial = {
+  /** Null for steps the platform sends without a tutorial. */
+  key: string | null;
+  /** The platform's title, else the key made readable; null without a key or a title. */
+  title: string | null;
+  /** Its place among the tutorials, from 1, in the order the platform first names them. */
+  number: number;
+  stepKeys: string[];
+  done: number;
+  total: number;
+  settled: boolean;
 };
 
 export type OnboardingChecklist = {
   steps: OnboardingStep[];
+  tutorials: OnboardingTutorial[];
   /** Steps done, among those that are not turned off. */
   done: number;
   /** Steps that are not turned off. */
   total: number;
-  /** The first step neither done nor turned off, else the last step; null without steps. */
+  /** The step the platform names as current, else the first neither done nor turned off, else the last; null without steps. */
   currentStepKey: string | null;
-  /** True when every step is done or turned off. */
+  /** The tutorial of the current step; null without steps, or when that step names none. */
+  currentTutorialKey: string | null;
+  /** True when every step is done or turned off, and every step could be read. */
   settled: boolean;
+  /** Steps the platform sent that this version cannot read, such as one without a status. */
+  unreadable: number;
 };
 
 export type OnboardingRequest = { backend?: string; expectedAccount?: string } & (
   | { action: 'onboarding' }
-  | { action: 'onboarding-step'; stepKey: string; stepAction: OnboardingStepAction }
+  | { action: 'onboarding-step'; stepKey: string; stepAction: string }
   | { action: 'onboarding-link'; commandCenterUrl: string }
 );
 
@@ -69,71 +88,83 @@ export function isOnboardingAction(action: unknown): action is OnboardingRequest
   return typeof action === 'string' && (ONBOARDING_ACTIONS as readonly string[]).includes(action);
 }
 
-/** The words of each step devtools knows: Command Center's own, so both applications say the same thing. */
-const STEP_WORDS: Record<string, { title: string; description: string }> = {
-  connect_code_assistant: { title: 'Connect your code assistant', description: 'Install the Main Sequence plugin in Codex or Claude and sign in.' },
-  connect_cloud: { title: "Connect your organization's cloud", description: 'The products run in a cloud account your organization owns.' },
-};
-const STATUS_LABELS: Record<OnboardingStatus, string> = { todo: 'To do', in_progress: 'In progress', failed: 'Failed', done: 'Done' };
-const SCOPE_LABELS: Record<OnboardingScope, string> = { user: 'You', organization: 'Organization' };
-const PLACE_LABELS: Record<OnboardingPlace, string | null> = { command_center: 'In Command Center', harness: null };
-const ACTION_LABELS: Record<OnboardingStepAction, string> = { mark_done: 'Mark as done', turn_off: 'Turn off', turn_on: 'Turn on', redo: 'Redo' };
 const STEP_KEY = /^[a-z][a-z0-9_]{0,63}$/;
 
-export function knownOnboardingStep(key: string): boolean {
-  return Object.hasOwn(STEP_WORDS, key);
+/** `run_migration_job` as "Run migration job". */
+function readableKey(key: string): string {
+  const words = key.replace(/[_-]+/g, ' ').trim();
+  return words ? words[0].toUpperCase() + words.slice(1) : key;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
-function isOneOf<V extends string>(values: readonly V[], value: unknown): value is V {
-  return typeof value === 'string' && (values as readonly string[]).includes(value);
+
+/** A non-empty text the platform sent, or null: words are optional and never make a step unreadable. */
+function words(value: unknown): string | null {
+  return typeof value === 'string' && value.trim() ? value.trim() : null;
 }
 
-type ParsedStep = Omit<OnboardingStep, 'number' | 'title' | 'description' | 'label' | 'scopeLabel' | 'placeLabel' | 'actions'>;
+type ParsedStep = Omit<OnboardingStep, 'number'> & { tutorialTitle: string | null };
 
-/** A step as the platform sends it, or null when a field cannot be read (Command Center leaves such a step out too). */
+/** A step as the platform sends it, or null when its key or state is missing. Its values are never checked against a list. */
 function parseStep(value: unknown): ParsedStep | null {
-  if (!isRecord(value) || typeof value.key !== 'string' || !value.key) return null;
-  const completedAt = value.completed_at ?? null, completedHow = value.completed_how ?? null;
-  if (!isOneOf(ONBOARDING_SCOPES, value.scope) || !isOneOf(ONBOARDING_PLACES, value.place) || !isOneOf(ONBOARDING_STATUSES, value.status)
-    || typeof value.turned_off !== 'boolean' || (completedAt !== null && typeof completedAt !== 'string')
-    || (completedHow !== null && !isOneOf(ONBOARDING_COMPLETED_HOWS, completedHow))) return null;
-  return { key: value.key, scope: value.scope, place: value.place, status: value.status, turnedOff: value.turned_off, completedAt, completedHow };
+  if (!isRecord(value)) return null;
+  const key = words(value.key), scope = words(value.scope), place = words(value.place), status = words(value.status);
+  if (!key || !scope || !place || !status || typeof value.turned_off !== 'boolean') return null;
+  const state = { status, turnedOff: value.turned_off };
+  return { key, scope, place, ...state, completedAt: words(value.completed_at), completedHow: words(value.completed_how),
+    tutorial: words(value.tutorial), tutorialTitle: words(value.tutorial_title), title: words(value.title) ?? readableKey(key), description: words(value.description),
+    answer: words(value.answer), repositoryName: words(value.repository_name),
+    label: words(value.status_label) ?? readableKey(state.turnedOff ? 'turned_off' : status), scopeLabel: words(value.scope_label) ?? readableKey(scope),
+    placeLabel: words(value.place_label) ?? (place === 'harness' ? null : readableKey(place)), actions: stepActions(value.actions, state) };
 }
 
-function stepActions(step: ParsedStep): OnboardingStep['actions'] {
-  const actions: OnboardingStepAction[] = step.turnedOff ? ['turn_on'] : step.status === 'done' ? ['redo'] : ['mark_done', 'turn_off'];
-  return actions.map(action => ({ action, label: ACTION_LABELS[action] }));
+/** The person's actions as the platform lists them; while it lists none, the ones its step route takes in the step's state. */
+function stepActions(value: unknown, step: Pick<OnboardingStep, 'status' | 'turnedOff'>): OnboardingStep['actions'] {
+  if (Array.isArray(value)) return value.filter(isRecord).filter(item => typeof item.action === 'string' && STEP_KEY.test(item.action))
+    .map(item => ({ action: item.action as string, label: words(item.label) ?? readableKey(item.action as string) }));
+  const actions = step.turnedOff ? ['turn_on'] : step.status === 'done' ? ['redo'] : ['mark_done', 'turn_off'];
+  return actions.map(action => ({ action, label: readableKey(action) }));
+}
+
+function progress(steps: Pick<OnboardingStep, 'status' | 'turnedOff'>[]) {
+  const counted = steps.filter(step => !step.turnedOff), done = counted.filter(step => step.status === 'done').length;
+  return { done, total: counted.length, settled: done === counted.length };
 }
 
 /**
- * The checklist from the platform's body, with each known step's words, in the platform's order.
- * Throws `API_ERROR` for anything but an object with a `steps` list; a step that cannot be read, or
- * that devtools has no words for, is left out.
+ * The checklist from the platform's body: every step in the platform's order, and the tutorials they
+ * belong to. Throws `API_ERROR` for anything but an object with a `steps` list. A step whose key or
+ * state cannot be read is counted in `unreadable`, and the checklist is then never settled.
  */
 export function parseOnboardingChecklist(value: unknown): OnboardingChecklist {
   if (!isRecord(value) || !Array.isArray(value.steps)) throw new ToolingError('API_ERROR', 'The backend returned an onboarding checklist that could not be read.');
-  const parsed = value.steps.map(parseStep).filter((step): step is ParsedStep => step !== null && knownOnboardingStep(step.key));
-  const steps = parsed.map((step, index): OnboardingStep => ({
-    ...step, number: index + 1, ...STEP_WORDS[step.key],
-    label: step.turnedOff ? 'Turned off' : STATUS_LABELS[step.status],
-    scopeLabel: SCOPE_LABELS[step.scope], placeLabel: PLACE_LABELS[step.place], actions: stepActions(step),
-  }));
-  const counted = steps.filter(step => !step.turnedOff), pending = steps.filter(step => !step.turnedOff && step.status !== 'done');
-  return { steps, done: counted.filter(step => step.status === 'done').length, total: counted.length,
-    currentStepKey: (pending[0] ?? steps.at(-1))?.key ?? null, settled: pending.length === 0 };
+  const parsed = value.steps.map(parseStep).filter((step): step is ParsedStep => step !== null);
+  const unreadable = value.steps.length - parsed.length;
+  const tutorialTitles = new Map<string | null, string | null>();
+  for (const step of parsed) tutorialTitles.set(step.tutorial, tutorialTitles.get(step.tutorial) ?? step.tutorialTitle);
+  const steps = parsed.map(({ tutorialTitle: _, ...step }, index): OnboardingStep => ({ ...step, number: index + 1 }));
+  const tutorials = [...tutorialTitles].map(([key, title], index): OnboardingTutorial => {
+    const own = steps.filter(step => step.tutorial === key);
+    return { key, title: title ?? (key === null ? null : readableKey(key)), number: index + 1, stepKeys: own.map(step => step.key), ...progress(own) };
+  });
+  const { done, total, settled } = progress(steps);
+  const current = steps.find(step => step.key === words(value.current_step_key)) ?? steps.find(step => !step.turnedOff && step.status !== 'done') ?? steps.at(-1);
+  return { steps, tutorials, done, total, currentStepKey: current?.key ?? null, currentTutorialKey: current?.tutorial ?? null, settled: settled && !unreadable, unreadable };
 }
 
 /** One line for the result summary, which a model reads too. */
 export function onboardingSummary(checklist: OnboardingChecklist): string {
-  if (!checklist.steps.length) return 'There are no onboarding steps to show.';
+  const unreadable = checklist.unreadable ? ` ${checklist.unreadable} more could not be read by this version of the MainSequence tools; update them.` : '';
+  if (!checklist.steps.length) return unreadable ? `No onboarding step can be shown.${unreadable}` : 'There are no onboarding steps to show.';
   const counts = `${checklist.done} of ${checklist.total} onboarding steps done.`;
   const current = checklist.steps.find(step => step.key === checklist.currentStepKey);
-  if (checklist.settled || !current) return `${counts} Every step is done or turned off.`;
-  // A step done in the code assistant says nothing about where it is done: it is done here.
-  return `${counts} Next: step ${current.number}, ${current.title}${current.place === 'command_center' ? ', done in Command Center' : ''}.`;
+  if (!current || current.turnedOff || current.status === 'done') return `${counts}${unreadable || ' Every step is done or turned off.'}`;
+  const tutorial = checklist.tutorials.find(item => item.key === current.tutorial);
+  const position = tutorial?.title ? `${tutorial.title}, step ${tutorial.stepKeys.indexOf(current.key) + 1} of ${tutorial.stepKeys.length}` : `step ${current.number}`;
+  return `${counts} Next: ${position}, ${current.title}${current.repositoryName ? `, in the repository ${current.repositoryName}` : ''}`
+    + `${current.place === 'harness' ? ', done here in the code assistant' : ` (${current.placeLabel})`}.${unreadable}`;
 }
 
 function validString(value: unknown): value is string {
@@ -144,7 +175,7 @@ export function validateOnboardingRequest(request: OnboardingRequest): void {
   if (request.backend !== undefined && typeof request.backend !== 'string') throw new ToolingError('INVALID_REQUEST', 'Backend must be a URL string.');
   if (request.action === 'onboarding-step') {
     if (typeof request.stepKey !== 'string' || !STEP_KEY.test(request.stepKey)) throw new ToolingError('INVALID_REQUEST', 'Name the onboarding step by its key.');
-    if (!isOneOf(ONBOARDING_STEP_ACTIONS, request.stepAction)) throw new ToolingError('INVALID_REQUEST', `The step action must be one of ${ONBOARDING_STEP_ACTIONS.join(', ')}.`);
+    if (typeof request.stepAction !== 'string' || !STEP_KEY.test(request.stepAction)) throw new ToolingError('INVALID_REQUEST', `Name one of the step's actions, such as ${ONBOARDING_STEP_ACTIONS.join(', ')}.`);
   }
   if (request.action === 'onboarding-link' && !validString(request.commandCenterUrl)) throw new ToolingError('INVALID_REQUEST', 'Set the Command Center URL in the settings to open Command Center.');
 }
@@ -176,8 +207,8 @@ export class OnboardingClient {
    * does not see any more is answered 404; the checklist is then read again and returned with
    * `stale: true`, so the host shows the list the platform has now.
    */
-  async act(stepKey: string, stepAction: OnboardingStepAction): Promise<{ checklist: OnboardingChecklist; stale: boolean }> {
-    if (!STEP_KEY.test(stepKey) || !isOneOf(ONBOARDING_STEP_ACTIONS, stepAction)) throw new ToolingError('INVALID_REQUEST', 'Name an onboarding step and one of its actions.');
+  async act(stepKey: string, stepAction: string): Promise<{ checklist: OnboardingChecklist; stale: boolean }> {
+    if (!STEP_KEY.test(stepKey) || !STEP_KEY.test(stepAction)) throw new ToolingError('INVALID_REQUEST', 'Name an onboarding step and one of its actions.');
     this.signal?.throwIfAborted();
     try {
       return { checklist: parseOnboardingChecklist(await this.session.request(this.backend, 'POST', `${ONBOARDING_PATH}steps/${encodeURIComponent(stepKey)}/`, { action: stepAction })), stale: false };
