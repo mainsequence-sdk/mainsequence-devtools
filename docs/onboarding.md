@@ -33,13 +33,18 @@ other than 401 and 403 keep the HTTP status as `ToolingError.httpStatus`.
       "key": "run_migration_job", "scope": "user", "place": "harness",
       "status": "todo", "turnedOff": false, "completedAt": null, "completedHow": null,
       "tutorial": "own_project", "answer": null, "repositoryName": "example-tutorial",
-      "number": 5, "title": "Run migration job", "description": null,
+      "repositoryUid": "6f0c…", "number": 5, "title": "Run the migration job",
+      "description": "Data needs a place before anything can fill it. …",
+      "unlocks": ["Your tables created for you", "…"], "note": "Do this in your code assistant, not here. …",
+      "instructions": "Push example-tutorial. Its workflow runs the migration job …",
+      "completedWhen": "Done when a run of the migration job from example-tutorial succeeded.",
       "label": "Todo", "scopeLabel": "User", "placeLabel": null,
       "actions": [{ "action": "mark_done", "label": "Mark done" }, { "action": "turn_off", "label": "Turn off" }]
     }
   ],
   "tutorials": [
-    { "key": "own_project", "title": "Own project", "number": 3, "stepKeys": ["run_migration_job"], "done": 0, "total": 1, "settled": false }
+    { "key": "own_project", "title": "Build your own project", "introduction": { "text": "…", "points": ["…"] },
+      "number": 3, "stepKeys": ["run_migration_job"], "done": 0, "total": 1, "settled": false }
   ],
   "done": 4, "total": 5, "currentStepKey": "run_migration_job", "currentTutorialKey": "own_project",
   "settled": false, "unreadable": 0
@@ -54,13 +59,22 @@ other than 401 and 403 keep the HTTP status as `ToolingError.httpStatus`.
   `title` is the key made readable and `description` is null.
 - `tutorials` are the sets of steps on one subject, in the order the platform first names them,
   each with its own `done`, `total` and `settled`. The title comes from the platform, else
-  from the key; it is null for steps the platform sends without a tutorial. `tutorial` on a step is null when the platform names none.
+  from the key; it is null for steps the platform sends without a tutorial. `introduction` is what
+  the platform says before a tutorial's first step when it opens a new stage (`text` and
+  `points`), null when it says nothing. `tutorial` on a step is null when the platform names none.
 - `scope`, `place` and `status` are the platform's values, also ones devtools has never heard of.
   `place` is `command_center`, or `harness`: the person's code assistant through a MainSequence
   plugin. Only the status `done` counts as done.
 - `completedHow` is `recorded` (the platform saw the action), `marked` (the person marked it) or null.
 - `answer` is the answer to the step's question, and `repositoryName` the repository the step is
-  done in; both are null when there is none.
+  done in; both are null when there is none. `repositoryUid` is that repository's UID once the
+  person created it; with the name it identifies the checkout to work in.
+- `unlocks` and `note` are the platform's words: what the person can do or has once the step is
+  done, and a note such as who does it or what to ask. `unlocks` is empty and `note` null when
+  the platform sends none.
+- `instructions` and `completedWhen` are what the person or their code assistant does for a
+  `harness` step, and what completes it. They are null on steps done elsewhere. A host guides a
+  `harness` step with them; it never makes them up.
 - `label`, `scopeLabel` and `placeLabel` are the platform's `status_label`, `scope_label` and
   `place_label`, else the value made readable. `placeLabel` is null for a `harness` step without one.
 - `actions` are the platform's. While it lists none, they are the ones its step route takes in the
@@ -72,7 +86,9 @@ other than 401 and 403 keep the HTTP status as `ToolingError.httpStatus`.
 
 The result's `summary` says the same in one line, such as "3 of 5 onboarding steps done. Next:
 Own project, step 2 of 3, Run migration job, in the repository example-tutorial, done here in
-the code assistant.", so a model can repeat it.
+the code assistant.", so a model can repeat it. For a `harness` step it adds the repository's
+UID and the platform's `instructions` and `completedWhen`, so the model knows what to do and when
+the step is complete.
 
 ## What hosts do
 

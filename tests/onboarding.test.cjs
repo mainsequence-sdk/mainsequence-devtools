@@ -46,9 +46,9 @@ test('every step the platform sends is kept, in its order and tutorial, also one
   assert.deepEqual(checklist.steps.map(s => [s.number, s.title]), [[1, 'Connect code assistant'], [2, 'Connect cloud'],
     [3, 'Explore project'], [4, 'A future step'], [5, 'Run migration job'], [6, 'Deploy tutorial api']]);
   assert.deepEqual(checklist.tutorials, [
-    { key: 'platform_setup', title: 'Platform setup', number: 1, stepKeys: ['connect_code_assistant', 'connect_cloud'], done: 2, total: 2, settled: true },
-    { key: 'projects', title: 'Projects', number: 2, stepKeys: ['explore_project'], done: 0, total: 0, settled: true },
-    { key: 'own_project', title: 'Own project', number: 3, stepKeys: ['a_future_step', 'run_migration_job', 'deploy_tutorial_api'], done: 1, total: 3, settled: false },
+    { key: 'platform_setup', title: 'Platform setup', introduction: null, number: 1, stepKeys: ['connect_code_assistant', 'connect_cloud'], done: 2, total: 2, settled: true },
+    { key: 'projects', title: 'Projects', introduction: null, number: 2, stepKeys: ['explore_project'], done: 0, total: 0, settled: true },
+    { key: 'own_project', title: 'Own project', introduction: null, number: 3, stepKeys: ['a_future_step', 'run_migration_job', 'deploy_tutorial_api'], done: 1, total: 3, settled: false },
   ]);
   const [assistant, cloud, , future, migration] = checklist.steps;
   assert.deepEqual([assistant.completedHow, assistant.extra, assistant.repositoryName], ['recorded', undefined, null]);
@@ -67,6 +67,25 @@ test("a step's words are the platform's, and a step without a title is named by 
   ]));
   assert.deepEqual(steps.map(s => [s.title, s.description]), [['Bring your cloud', 'Why it matters.'], ['Install metatables', null]]);
   assert.deepEqual(tutorials.map(t => t.title), ['First steps']);
+});
+
+test("a step done in the code assistant carries what to do there, what completes it and its repository", () => {
+  const checklist = parseOnboardingChecklist({
+    current_step_key: 'run_migration_job',
+    tutorials: [{ key: 'own_project', title: 'Build your own project', introduction: { text: 'Build one of your own.', points: ['Yours', ' ', 7] } }, { key: 'broken', introduction: { points: [] } }],
+    steps: [
+      step('create_tutorial_repository', { status: 'done', tutorial: 'own_project', repository_name: 'example-tutorial', repository_uid: 'repo-uid', unlocks: ['A name', '', 'A home'], note: 'Use exactly this name.' }),
+      step('run_migration_job', { place: 'harness', tutorial: 'own_project', title: 'Run the migration job', repository_name: 'example-tutorial', repository_uid: 'repo-uid',
+        instructions: 'Push example-tutorial and follow the migration job.', completed_when: 'Done when its migration job succeeded.' }),
+    ],
+  });
+  const [created, migration] = checklist.steps;
+  assert.deepEqual([created.unlocks, created.note, created.instructions, created.completedWhen], [['A name', 'A home'], 'Use exactly this name.', null, null]);
+  assert.deepEqual([migration.repositoryUid, migration.instructions, migration.completedWhen],
+    ['repo-uid', 'Push example-tutorial and follow the migration job.', 'Done when its migration job succeeded.']);
+  assert.deepEqual(checklist.tutorials.map(t => [t.title, t.introduction]), [['Build your own project', { text: 'Build one of your own.', points: ['Yours'] }]]);
+  assert.equal(onboardingSummary(checklist), '1 of 2 onboarding steps done. Next: Build your own project, step 2 of 2, Run the migration job, '
+    + 'in the repository example-tutorial (UID repo-uid), done here in the code assistant. Push example-tutorial and follow the migration job. Done when its migration job succeeded.');
 });
 
 test("labels, actions and the current step are the platform's when it sends them", () => {

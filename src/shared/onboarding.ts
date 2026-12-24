@@ -36,6 +36,16 @@ export type OnboardingStep = {
   answer: string | null;
   /** The repository the step is done in; null when it has none. */
   repositoryName: string | null;
+  /** That repository's UID once the person created it; null before, and when the step has none. */
+  repositoryUid: string | null;
+  /** What the person can do or has once the step is done, as the platform words it. */
+  unlocks: string[];
+  /** The platform's note on the step, such as who does it or what to ask; null when it has none. */
+  note: string | null;
+  /** On a step done in the code assistant: what the person or their assistant does there; null otherwise. */
+  instructions: string | null;
+  /** On a step done in the code assistant: what completes it; null otherwise. */
+  completedWhen: string | null;
   /** What the step's status mark says: the platform's label, else its status made readable. */
   label: string;
   /** The platform's label for `scope`, else its value made readable. */
@@ -52,6 +62,8 @@ export type OnboardingTutorial = {
   key: string | null;
   /** The platform's title, else the key made readable; null without a key or a title. */
   title: string | null;
+  /** What the platform says before its first step when it opens a new stage; null when it says nothing. */
+  introduction: { text: string; points: string[] } | null;
   /** Its place among the tutorials, from 1, in the order the platform first names them. */
   number: number;
   stepKeys: string[];
@@ -115,7 +127,9 @@ function parseStep(value: unknown): ParsedStep | null {
   const state = { status, turnedOff: value.turned_off };
   return { key, scope, place, ...state, completedAt: words(value.completed_at), completedHow: words(value.completed_how),
     tutorial: words(value.tutorial), tutorialTitle: words(value.tutorial_title), title: words(value.title) ?? readableKey(key), description: words(value.description),
-    answer: words(value.answer), repositoryName: words(value.repository_name),
+    answer: words(value.answer), repositoryName: words(value.repository_name), repositoryUid: words(value.repository_uid),
+    unlocks: Array.isArray(value.unlocks) ? value.unlocks.map(words).filter((item): item is string => item !== null) : [],
+    note: words(value.note), instructions: words(value.instructions), completedWhen: words(value.completed_when),
     label: words(value.status_label) ?? readableKey(state.turnedOff ? 'turned_off' : status), scopeLabel: words(value.scope_label) ?? readableKey(scope),
     placeLabel: words(value.place_label) ?? (place === 'harness' ? null : readableKey(place)), actions: stepActions(value.actions, state) };
 }
@@ -126,6 +140,13 @@ function stepActions(value: unknown, step: Pick<OnboardingStep, 'status' | 'turn
     .map(item => ({ action: item.action as string, label: words(item.label) ?? readableKey(item.action as string) }));
   const actions = step.turnedOff ? ['turn_on'] : step.status === 'done' ? ['redo'] : ['mark_done', 'turn_off'];
   return actions.map(action => ({ action, label: readableKey(action) }));
+}
+
+/** A tutorial's introduction as the platform sends it: its text and points, or null without a text. */
+function introductionOf(value: unknown): OnboardingTutorial['introduction'] {
+  if (!isRecord(value) || !words(value.text)) return null;
+  const points = Array.isArray(value.points) ? value.points.map(words).filter((item): item is string => item !== null) : [];
+  return { text: words(value.text) as string, points };
 }
 
 function progress(steps: Pick<OnboardingStep, 'status' | 'turnedOff'>[]) {
@@ -144,10 +165,14 @@ export function parseOnboardingChecklist(value: unknown): OnboardingChecklist {
   const unreadable = value.steps.length - parsed.length;
   const tutorialTitles = new Map<string | null, string | null>();
   for (const step of parsed) tutorialTitles.set(step.tutorial, tutorialTitles.get(step.tutorial) ?? step.tutorialTitle);
+  const described = new Map((Array.isArray(value.tutorials) ? value.tutorials : []).filter(isRecord)
+    .map(item => [words(item.key), item] as const).filter(([key]) => key !== null));
   const steps = parsed.map(({ tutorialTitle: _, ...step }, index): OnboardingStep => ({ ...step, number: index + 1 }));
   const tutorials = [...tutorialTitles].map(([key, title], index): OnboardingTutorial => {
     const own = steps.filter(step => step.tutorial === key);
-    return { key, title: title ?? (key === null ? null : readableKey(key)), number: index + 1, stepKeys: own.map(step => step.key), ...progress(own) };
+    const platform = described.get(key);
+    return { key, title: title ?? words(platform?.title) ?? (key === null ? null : readableKey(key)), introduction: introductionOf(platform?.introduction),
+      number: index + 1, stepKeys: own.map(step => step.key), ...progress(own) };
   });
   const { done, total, settled } = progress(steps);
   const current = steps.find(step => step.key === words(value.current_step_key)) ?? steps.find(step => !step.turnedOff && step.status !== 'done') ?? steps.at(-1);
@@ -163,8 +188,11 @@ export function onboardingSummary(checklist: OnboardingChecklist): string {
   if (!current || current.turnedOff || current.status === 'done') return `${counts}${unreadable || ' Every step is done or turned off.'}`;
   const tutorial = checklist.tutorials.find(item => item.key === current.tutorial);
   const position = tutorial?.title ? `${tutorial.title}, step ${tutorial.stepKeys.indexOf(current.key) + 1} of ${tutorial.stepKeys.length}` : `step ${current.number}`;
-  return `${counts} Next: ${position}, ${current.title}${current.repositoryName ? `, in the repository ${current.repositoryName}` : ''}`
-    + `${current.place === 'harness' ? ', done here in the code assistant' : ` (${current.placeLabel})`}.${unreadable}`;
+  const repository = current.repositoryName
+    ? `, in the repository ${current.repositoryName}${current.repositoryUid ? ` (UID ${current.repositoryUid})` : ''}` : '';
+  const guidance = current.place === 'harness' ? [current.instructions, current.completedWhen].filter(Boolean).map(text => ` ${text}`).join('') : '';
+  return `${counts} Next: ${position}, ${current.title}${repository}`
+    + `${current.place === 'harness' ? ', done here in the code assistant' : ` (${current.placeLabel})`}.${guidance}${unreadable}`;
 }
 
 function validString(value: unknown): value is string {
