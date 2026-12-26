@@ -77,6 +77,13 @@ elsewhere; a sign-in by another person makes each tool sign in once again. These
 are remembered in `client-sign-ins.json` in the shared state directory, which holds the
 backend, the username and the client ids, and no secret.
 
+A credential store that cannot be used says why in `error.reason`: `SESSION_UNAVAILABLE` (no
+desktop session bus), `SERVICE_UNAVAILABLE`, `LOCKED`, `ACCESS_DENIED`, `HELPER_UNAVAILABLE`,
+`HELPER_TIMEOUT`, `HELPER_FAILED`, `INVALID_RECORD` or `FOREIGN_ENTRY`. The messages are fixed
+text: the store program's own output is never repeated. On Linux a saved session in a locked
+keyring answers `KEYRING_LOCKED` at once, without waiting on an unlock prompt the person may
+not see; retry after unlocking it.
+
 A deliberately supplied `MAINSEQUENCE_ACCESS_TOKEN` with its matching
 `MAINSEQUENCE_ENDPOINT` is a process or CI identity. A rejected process identity never
 falls back to another saved identity. Runtime credentials are a separate application lane

@@ -12,6 +12,7 @@ import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 import { normalizeBackendUrl } from './config';
+import { CREDENTIAL_STORE_FAILURES, type CredentialStoreFailureReason } from './credentialStoreFailure';
 
 export const SESSION_SERVICE = 'MainSequenceCLI.auth';
 const SESSION_RECORD_VERSION = 1;
@@ -39,7 +40,7 @@ const SECRET_SERVICE_APPLICATION = 'Python keyring library';
 
 /** The credential store exists and could not be read or written. */
 export class CredentialStoreError extends Error {
-  constructor(message: string) {
+  constructor(message: string, readonly reason?: CredentialStoreFailureReason) {
     super(message);
     this.name = 'CredentialStoreError';
   }
@@ -49,7 +50,7 @@ export class CredentialStoreError extends Error {
 export class ForeignEntryError extends CredentialStoreError {
   constructor() {
     super(
-      'The Keychain entry was written by another version of the Main Sequence tools. Asking for it would show a consent dialog in every process, so it is not read.'
+      'The Keychain entry was written by another version of the Main Sequence tools. Asking for it would show a consent dialog in every process, so it is not read.', 'FOREIGN_ENTRY'
     );
     this.name = 'ForeignEntryError';
   }
@@ -94,7 +95,10 @@ function runProgram(
     throw new CredentialStoreError(
       result.error.code === 'ETIMEDOUT'
         ? slow
-        : `The credential store program could not be run (${result.error.code || result.error.name}).`
+        : 'The credential store program could not be run.',
+      result.error.code === 'ETIMEDOUT' ? 'HELPER_TIMEOUT'
+        : result.error.code === 'ENOENT' ? 'HELPER_UNAVAILABLE'
+        : result.error.code === 'EACCES' || result.error.code === 'EPERM' ? 'ACCESS_DENIED' : 'HELPER_FAILED'
     );
   }
   return result;
@@ -183,15 +187,47 @@ function createMacOsKeychain(run: ProgramRunner): CredentialStore {
   };
 }
 
+// SearchItems returns object paths, never passwords. Only diagnose the account being
+// read. An unrelated locked collection is normal, as are duplicate unlocked items.
+function lockedKeyring(run: ProgramRunner, service: string, account: string): CredentialStoreError | null {
+  try {
+    const result = run('/usr/bin/busctl', [
+      '--user', '--json=short', 'call', 'org.freedesktop.secrets', '/org/freedesktop/secrets',
+      'org.freedesktop.Secret.Service', 'SearchItems', 'a{ss}', '2', 'service', service, 'username', account
+    ], { encoding: 'utf8', timeout: 1000, windowsHide: true });
+    if (result.error || result.status !== 0) return null;
+    const { type, data } = JSON.parse(result.stdout);
+    if (type !== 'aoao' || !Array.isArray(data) || data.length !== 2) return null;
+    const [available, locked] = data;
+    if (!Array.isArray(available) || available.length || !Array.isArray(locked) || !locked.length ||
+        !locked.every(item => typeof item === 'string' && item.startsWith('/'))) return null;
+    const login = locked.every(item => item.startsWith('/org/freedesktop/secrets/collection/login/'));
+    return new CredentialStoreError(login
+      ? 'The Linux Login keyring is locked. Open Passwords and Keys, select Login and choose Unlock. If no prompt appears, save your work, sign out of Linux and log back in with your password. Then retry the connection.'
+      : 'The Linux keyring holding your MainSequence session is locked. Unlock it in your desktop password manager, then retry the connection.', 'LOCKED');
+  } catch {
+    // Older busctl versions and other Secret Service implementations still support lookup.
+    return null;
+  }
+}
+
 /** Secret Service through `secret-tool`, the program the desktop's libsecret ships. */
-function createSecretService(run: ProgramRunner, program: string): CredentialStore {
+function createSecretService(run: ProgramRunner, program: string, canInspect: boolean): CredentialStore {
   function call(args: string[], input?: string): ProgramResult {
     const result = runProgram(run, program, args, input);
     // `secret-tool` exits 1 both for "no such item" and for an unreachable service. Only the
     // second one says something on standard error.
-    const complaint = (result.stderr || '').trim().split('\n')[0] || '';
-    if (result.status !== 0 && complaint) {
-      throw new CredentialStoreError(`Secret Service is not available: ${complaint}`);
+    const complaint = (result.stderr || '').slice(0, 8192).trim();
+    if (result.status !== 0 && (complaint || result.status !== 1)) {
+      // Recognize established diagnostics; never forward stderr, addresses or secrets.
+      // A missing environment variable alone does not prove failure: libsecret may
+      // discover a valid bus through the desktop. Classify only after helper failure.
+      const reason: CredentialStoreFailureReason = /org\.freedesktop\.Secret\.Error\.IsLocked|collection is locked|cannot unlock/i.test(complaint) ? 'LOCKED'
+        : /org\.freedesktop\.DBus\.Error\.AccessDenied|permission denied|access denied/i.test(complaint) ? 'ACCESS_DENIED'
+        : /org\.freedesktop\.DBus\.Error\.(?:ServiceUnknown|NameHasNoOwner)|name org\.freedesktop\.secrets was not provided/i.test(complaint) ? 'SERVICE_UNAVAILABLE'
+        : /(?:cannot|unable to) autolaunch.*(?:D-Bus|dbus)|failed to connect to (?:the )?(?:session|D-Bus|dbus) bus|could not connect: (?:no such file or directory|connection refused)/i.test(complaint) ? 'SESSION_UNAVAILABLE'
+        : 'HELPER_FAILED';
+      throw new CredentialStoreError(CREDENTIAL_STORE_FAILURES[reason], reason);
     }
     return result;
   }
@@ -199,6 +235,9 @@ function createSecretService(run: ProgramRunner, program: string): CredentialSto
   return {
     name: 'Secret Service',
     read(service, account) {
+      // Avoid waiting on an invisible desktop unlock dialog. Retry always checks again.
+      const locked = canInspect && lockedKeyring(run, service, account);
+      if (locked) throw locked;
       // The exact item the tools write, and then any item another program stored for the entry.
       for (const extra of [['application', SECRET_SERVICE_APPLICATION], []]) {
         const result = call(['lookup', 'service', service, 'username', account, ...extra]);
@@ -412,7 +451,7 @@ export function openCredentialStore(options: {
     for (const directory of (env.PATH || '').split(':')) {
       if (!directory) continue;
       const candidate = path.posix.join(directory, 'secret-tool');
-      if (isExecutable(candidate)) return createSecretService(run, candidate);
+      if (isExecutable(candidate)) return createSecretService(run, candidate, isExecutable('/usr/bin/busctl'));
     }
   }
   if (platform === 'win32') {
@@ -440,10 +479,10 @@ function parseRecord(raw: string, backend: string): MachineSession | null {
   try {
     record = JSON.parse(raw);
   } catch {
-    throw new CredentialStoreError('The saved session record is not valid.');
+    throw new CredentialStoreError('The saved session record is not valid.', 'INVALID_RECORD');
   }
   if (!record || typeof record !== 'object' || Array.isArray(record)) {
-    throw new CredentialStoreError('The saved session record is not valid.');
+    throw new CredentialStoreError('The saved session record is not valid.', 'INVALID_RECORD');
   }
   // `v` is written, not checked: the Python and Command Center CLIs read a record by its fields,
   // and the three readers must accept the same records.
