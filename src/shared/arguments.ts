@@ -16,6 +16,7 @@ ms-devtools status|resolve [--path ROOT] [--type python|vite_react] [--backend U
 ms-devtools sync [--path ROOT]
 ms-devtools sdk-status|update-sdk|update-agents|install-skills|install|env-cleanup [--path ROOT]
 ms-devtools setup --uid UID --branch BRANCH --base-dir DIR [--install] [--backend URL]
+ms-devtools insights [on|off] [--path ROOT]
 
 sync refreshes dependency files with the project SDK. Python: uv.lock, the environment and
 requirements.txt. Node: package-lock.json, then npm ci. It does not commit, tag or push:
@@ -29,11 +30,14 @@ The trusted plugin hook executes the selected command before inference.
 mcp-catalog lists the saved connections' tools as hosts register them (ms_<tool>_<hash>) from the
 shared catalog; --refresh re-reads every connection's catalog first. A cold project MCP can take
 over a minute to answer.
+insights on makes your code assistant end its answers, in a Main Sequence project, with a short
+section naming the skills and platform pieces it used and why; insights alone reports the mode.
 `;
 export function parseArguments(argv: string[], cwd?: string): { request?: ActionRequest; json: boolean; help?: boolean } {
   if (argv.length === 0 || argv[0] === '--help' || argv[0] === '-h') return { json: argv.includes('--json'), help: true };
   const action = argv[0];
   const flags: Record<string, string | boolean> = {};
+  let mode: 'on' | 'off' | undefined;
   const boolean = new Set(['--json', '--check', '--dry-run', '--install', '--refresh']);
   const valued = new Set(['--backend', '--path', '--type', '--uid', '--branch', '--base-dir', '--search', '--limit', '--offset', '--tool', '--arguments-file']);
   for (let i = 1; i < argv.length; i++) {
@@ -42,6 +46,7 @@ export function parseArguments(argv: string[], cwd?: string): { request?: Action
     if (action === 'sync' && ['--message', '-m', '--dry-run'].includes(key)) {
       throw new ToolingError('INVALID_REQUEST', `sync no longer takes ${key}: it refreshes dependency files and does not commit, tag or push. Commit and push the changes yourself.`);
     }
+    if (action === 'insights' && i === 1 && (key === 'on' || key === 'off')) { mode = key; continue; }
     if (key in flags) throw new ToolingError('INVALID_REQUEST', 'Duplicate command option.');
     if (boolean.has(key)) flags[key] = true;
     else if (valued.has(key)) {
@@ -60,6 +65,7 @@ export function parseArguments(argv: string[], cwd?: string): { request?: Action
     : ['login', 'logout', 'refresh-token', 'repositories'].includes(action) ? global
     : action === 'auth-status' ? [...global, '--check']
     : action === 'setup' ? [...global, '--uid', '--branch', '--base-dir', '--install']
+    : action === 'insights' ? ['--json', '--path']
     : [...global, ...project, ...(['update-sdk', 'install-skills'].includes(action) ? ['--dry-run'] : [])];
   if (Object.keys(flags).some(key => !allowed.includes(key))) throw new ToolingError('INVALID_REQUEST', 'This option does not apply to the selected action.');
   const backend = typeof flags['--backend'] === 'string' ? flags['--backend'] : undefined;
@@ -82,6 +88,7 @@ export function parseArguments(argv: string[], cwd?: string): { request?: Action
       ...(action === 'mcp-catalog' && flags['--refresh'] ? { refresh: 'force' } : {}) } as McpRequest;
   } else if (['login', 'logout', 'refresh-token', 'repositories'].includes(action)) request = { action, ...common } as ActionRequest;
   else if (action === 'auth-status') request = { action, ...common, check: Boolean(flags['--check']) };
+  else if (action === 'insights') request = { action, ...(mode ? { mode } : {}), root: flags['--path'] as string || cwd || currentDirectory() };
   else if (action === 'setup') request = { action, ...common, repositoryUid: flags['--uid'] as string, branch: flags['--branch'] as string, baseDir: flags['--base-dir'] as string, install: Boolean(flags['--install']) };
   else request = { action, ...common, root: flags['--path'] as string || cwd || currentDirectory(), projectType: flags['--type'] as ProjectType | undefined, dryRun: Boolean(flags['--dry-run']) } as ActionRequest;
   return { request, json: Boolean(flags['--json']) };

@@ -152,6 +152,16 @@ request; a label that cannot be read is left out rather than making the MCP unav
 The conversational use of these connections in Codex is described in
 [the Codex plugin's guide](https://github.com/mainsequence-sdk/mainsequence-codex-plugin/blob/main/docs/conversational-mcp.md).
 
+### Insights mode
+
+`insights on` and `insights off` turn Main Sequence insights on and off for every host on
+the machine; `insights` alone reports the mode and what it adds in the current folder (or
+`--path ROOT`). While the mode is on, a host that supports it has its code assistant end an
+answer that used Main Sequence with a short "Main Sequence insights" section: the skills it
+read, the platform pieces it used, why it is built that way and what to know next. It is
+meant for people new to the platform, and adds nothing outside a Main Sequence project. See
+[Insights mode](docs/insights.md).
+
 ## Library API
 
 ```ts
@@ -300,6 +310,8 @@ blocks to Messages API blocks and spawns one worker per action.
   hosts with one process per chat use to share HTTP connections, reads and token renewal.
 - [Onboarding checklist](docs/onboarding.md): the platform's guided onboarding checklist, read
   and changed as the person, every step it sends, and opening Command Center.
+- [Insights mode](docs/insights.md): the person's on/off choice, the detection of a
+  project's installed skills, and the instruction and skill text every host gives its model.
 - [Deployments and releases](docs/deployments.md): deployment runs, release history and
   stats, the active-run check, waiting for a run, and the polling rules hosts follow.
 - [Plugin programs](docs/plugin-programs.md): the launcher the plugins run their entry points

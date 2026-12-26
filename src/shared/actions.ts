@@ -10,6 +10,7 @@ import { bindSessionAccount } from './accountScope';
 import type { ActionData } from './discoveryTypes';
 import { currentDirectory } from './workingDirectory';
 import { createProjectToolCatalog, projectToolResult, type ProjectToolCatalogView, type ProjectToolScope } from './projectTools';
+import { isInsightsAction, runInsightsAction, validateInsightsRequest, type InsightsRequest } from './insights';
 import { OnboardingClient, isOnboardingAction, openCommandCenter, runOnboardingAction, validateOnboardingRequest, type OnboardingRequest } from './onboarding';
 
 const UUID = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
@@ -27,8 +28,10 @@ export function createDevTools(options: ConstructorParameters<typeof MachineSess
   projectRequestTimeoutMs?: number;
   /** Where `mcp-catalog` keeps the shared project-tool catalog; default beside `mcp-connections.json`. */
   projectToolCatalogPath?: string;
+  /** Where `insights` keeps the person's choice; default `insights.json` in the shared state directory. */
+  insightsPath?: string;
 }) {
-  const { host, session: suppliedSession, allowMcpSkills, allowLegacyProjectCredentials, mcpConnectionsPath, mcpCache=createMcpConnectionCache(), projectRequestTimeoutMs, projectToolCatalogPath, ...sessionOptions } = options;
+  const { host, session: suppliedSession, allowMcpSkills, allowLegacyProjectCredentials, mcpConnectionsPath, mcpCache=createMcpConnectionCache(), projectRequestTimeoutMs, projectToolCatalogPath, insightsPath, ...sessionOptions } = options;
   const session = suppliedSession ?? new MachineSessionService(host, sessionOptions);
   const env = { ...(options.env ?? process.env) };
   function dispatch<R extends ActionRequest>(request: R): Promise<ActionResult<ActionData<R>>>;
@@ -67,6 +70,8 @@ export function createDevTools(options: ConstructorParameters<typeof MachineSess
         if (input.expectedAccount !== undefined) await scoped.status(backend, true);
         return safeResult({ schemaVersion: 1, action, ...result });
       }
+      // The person's own setting and their folder's skills: no backend, session or network.
+      if (isInsightsAction(action)) return safeResult({ schemaVersion: 1, action, ...await runInsightsAction(request as InsightsRequest, { file: insightsPath, env }) });
       if (isAgentAction(action)) {
         const backend = await resolveBackend(request.backend, undefined, env);
         return safeResult(await new AgentClient(session, { signal: options.signal, progress: host.progress?.bind(host) }).dispatch(request as AgentRequest, backend));
@@ -94,7 +99,7 @@ export function createDevTools(options: ConstructorParameters<typeof MachineSess
         else data = await listRepositories(session, backend);
       } else if (request.action === 'setup') {
         data = await setupRepository(host, session, { ...request, backend: await resolveBackend(request.backend, undefined, env) }, { env, signal: options.signal, state });
-      } else if ('root' in request) {
+      } else if ('root' in request && request.action !== 'insights') {
         const context = await projectContext(host, request.root, request.backend, request.projectType, env, options.signal);
         if (request.action === 'status') data = { project: context, capabilities: await projectCapabilities(host, context, env, options.signal, allowMcpSkills), session: await session.status(context.backend) };
         else if (request.action === 'resolve') data = { project: context, resolution: await resolveRepository(session, context) };
@@ -159,6 +164,7 @@ export function validateRequest(request: ActionRequest): void {
     return;
   }
   if (request && isOnboardingAction(request.action)) { validateOnboardingRequest(request as OnboardingRequest); return; }
+  if (request && isInsightsAction(request.action)) { validateInsightsRequest(request as InsightsRequest); return; }
   if (request && isAgentAction(request.action)) {
     if (request.backend !== undefined && typeof request.backend !== 'string') throw new ToolingError('INVALID_REQUEST', 'Backend must be a URL string.');
     return;

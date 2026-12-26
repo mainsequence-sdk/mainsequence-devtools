@@ -59,6 +59,12 @@ export { OnboardingClient, parseOnboardingChecklist, onboardingSummary, commandC
   ONBOARDING_ACTIONS, ONBOARDING_STEP_ACTIONS } from './shared/onboarding';
 export type { OnboardingChecklist, OnboardingTutorial, OnboardingStep, OnboardingRequest } from './shared/onboarding';
 
+// Main Sequence insights: the person's choice, the project's skills and the words every host gives its model.
+export { insightsContext, insightsInstruction, findInsightsProject, readInsightsPreference, writeInsightsPreference, insightsPreferencePath, isInsightsAction,
+  INSIGHTS_ACTIONS, INSIGHTS_SECTION_TITLE } from './shared/insights';
+export type { InsightsRequest, InsightsStatus, InsightsProject, InsightsSkillSource, InsightsMissingSkills, InsightsOptions } from './shared/insights';
+export { INSIGHTS_SKILL_NAME, INSIGHTS_SKILL_DESCRIPTION, INSIGHTS_SKILL_MARKDOWN } from './shared/insightsSkill';
+
 export { createAgentAssets, stillAgentPng } from './shared/agentAssets';
 export type { AgentAsset } from './shared/agentAssets';
 
