@@ -42,8 +42,6 @@ export type OnboardingStep = {
   unlocks: string[];
   /** The platform's note on the step, such as who does it or what to ask; null when it has none. */
   note: string | null;
-  /** On a step done in the code assistant: what the person or their assistant does there; null otherwise. */
-  instructions: string | null;
   /** On a step done in the code assistant: what completes it; null otherwise. */
   completedWhen: string | null;
   /** What the step's status mark says: the platform's label, else its status made readable. */
@@ -129,7 +127,7 @@ function parseStep(value: unknown): ParsedStep | null {
     tutorial: words(value.tutorial), tutorialTitle: words(value.tutorial_title), title: words(value.title) ?? readableKey(key), description: words(value.description),
     answer: words(value.answer), repositoryName: words(value.repository_name), repositoryUid: words(value.repository_uid),
     unlocks: Array.isArray(value.unlocks) ? value.unlocks.map(words).filter((item): item is string => item !== null) : [],
-    note: words(value.note), instructions: words(value.instructions), completedWhen: words(value.completed_when),
+    note: words(value.note), completedWhen: words(value.completed_when),
     label: words(value.status_label) ?? readableKey(state.turnedOff ? 'turned_off' : status), scopeLabel: words(value.scope_label) ?? readableKey(scope),
     placeLabel: words(value.place_label) ?? (place === 'harness' ? null : readableKey(place)), actions: stepActions(value.actions, state) };
 }
@@ -190,9 +188,12 @@ export function onboardingSummary(checklist: OnboardingChecklist): string {
   const position = tutorial?.title ? `${tutorial.title}, step ${tutorial.stepKeys.indexOf(current.key) + 1} of ${tutorial.stepKeys.length}` : `step ${current.number}`;
   const repository = current.repositoryName
     ? `, in the repository ${current.repositoryName}${current.repositoryUid ? ` (UID ${current.repositoryUid})` : ''}` : '';
-  const guidance = current.place === 'harness' ? [current.instructions, current.completedWhen].filter(Boolean).map(text => ` ${text}`).join('') : '';
-  return `${counts} Next: ${position}, ${current.title}${repository}`
-    + `${current.place === 'harness' ? ', done here in the code assistant' : ` (${current.placeLabel})`}.${guidance}${unreadable}`;
+  // How to do a harness step is the tutorial in its repository, not words of the platform or of devtools.
+  const tutorialGuidance = current.repositoryName
+    ? ` by following the tutorial and guidance in ${current.repositoryName} (its AGENTS.md) until the step is complete` : '';
+  const place = current.place === 'harness' ? `, done here in the code assistant${tutorialGuidance}` : ` (${current.placeLabel})`;
+  const completedWhen = current.place === 'harness' && current.completedWhen ? ` ${current.completedWhen}` : '';
+  return `${counts} Next: ${position}, ${current.title}${repository}${place}.${completedWhen}${unreadable}`;
 }
 
 function validString(value: unknown): value is string {

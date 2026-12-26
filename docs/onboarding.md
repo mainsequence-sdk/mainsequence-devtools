@@ -35,8 +35,7 @@ other than 401 and 403 keep the HTTP status as `ToolingError.httpStatus`.
       "tutorial": "own_project", "answer": null, "repositoryName": "example-tutorial",
       "repositoryUid": "6f0c…", "number": 5, "title": "Run the migration job",
       "description": "Data needs a place before anything can fill it. …",
-      "unlocks": ["Your tables created for you", "…"], "note": "Do this in your code assistant, not here. …",
-      "instructions": "Push example-tutorial. Its workflow runs the migration job …",
+      "unlocks": ["Your tables created for you", "…"], "note": "Done in your code assistant, as you follow the tutorial in example-tutorial.",
       "completedWhen": "Done when a run of the migration job from example-tutorial succeeded.",
       "label": "Todo", "scopeLabel": "User", "placeLabel": null,
       "actions": [{ "action": "mark_done", "label": "Mark done" }, { "action": "turn_off", "label": "Turn off" }]
@@ -72,9 +71,11 @@ other than 401 and 403 keep the HTTP status as `ToolingError.httpStatus`.
 - `unlocks` and `note` are the platform's words: what the person can do or has once the step is
   done, and a note such as who does it or what to ask. `unlocks` is empty and `note` null when
   the platform sends none.
-- `instructions` and `completedWhen` are what the person or their code assistant does for a
-  `harness` step, and what completes it. They are null on steps done elsewhere. A host guides a
-  `harness` step with them; it never makes them up.
+- `completedWhen` is what completes a `harness` step, and is null on steps done elsewhere. How to
+  do a `harness` step is the tutorial in its repository: the repository holds it together with the
+  guidance its code assistant reads (`AGENTS.md`). The platform sends no instructions, and a step
+  reads the same with or without an `instructions` field. A host guides a `harness` step by that
+  tutorial and `completedWhen`; it never makes up the step's words.
 - `label`, `scopeLabel` and `placeLabel` are the platform's `status_label`, `scope_label` and
   `place_label`, else the value made readable. `placeLabel` is null for a `harness` step without one.
 - `actions` are the platform's. While it lists none, they are the ones its step route takes in the
@@ -86,9 +87,12 @@ other than 401 and 403 keep the HTTP status as `ToolingError.httpStatus`.
 
 The result's `summary` says the same in one line, such as "3 of 5 onboarding steps done. Next:
 Own project, step 2 of 3, Run migration job, in the repository example-tutorial, done here in
-the code assistant.", so a model can repeat it. For a `harness` step it adds the repository's
-UID and the platform's `instructions` and `completedWhen`, so the model knows what to do and when
-the step is complete.
+the code assistant by following the tutorial and guidance in example-tutorial (its AGENTS.md)
+until the step is complete. Done when a run of the migration job from example-tutorial
+succeeded.", so a model can repeat it. For a `harness` step it adds the repository's UID, says to
+follow that repository's tutorial and `AGENTS.md`, and ends with the platform's `completedWhen`,
+so the model knows where the steps are and when the step is complete. Devtools writes no
+step-specific words of its own.
 
 ## What hosts do
 
