@@ -58,6 +58,7 @@ export { parseArguments, tokenizeCommand, HELP } from './shared/arguments';
 
 export { OnboardingClient, parseOnboardingChecklist, onboardingSummary, commandCenterAppUrl, isOnboardingAction,
   ONBOARDING_ACTIONS, ONBOARDING_STEP_ACTIONS } from './shared/onboarding';
+export type { OnboardingCheck, OnboardingCheckItem } from './shared/onboardingChecks';
 export type { OnboardingChecklist, OnboardingTutorial, OnboardingStep, OnboardingRequest } from './shared/onboarding';
 
 // Main Sequence insights: the person's choice, the project's skills and the words every host gives its model.

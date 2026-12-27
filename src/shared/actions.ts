@@ -12,6 +12,7 @@ import { currentDirectory } from './workingDirectory';
 import { createProjectToolCatalog, projectToolResult, type ProjectToolCatalogView, type ProjectToolScope } from './projectTools';
 import { isInsightsAction, runInsightsAction, validateInsightsRequest, type InsightsRequest } from './insights';
 import { OnboardingClient, isOnboardingAction, openCommandCenter, runOnboardingAction, validateOnboardingRequest, type OnboardingRequest } from './onboarding';
+import { runOnboardingCheck } from './onboardingChecks';
 
 const UUID = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
 /** Names when the saved login ends, or ended, so a person reading the summary knows to sign in. */
@@ -66,7 +67,16 @@ export function createDevTools(options: ConstructorParameters<typeof MachineSess
         if (input.action === 'onboarding-link') return safeResult({ schemaVersion: 1, action, ...await openCommandCenter(input.commandCenterUrl, host) });
         const backend = await resolveBackend(request.backend, undefined, env);
         const scoped = await bindSessionAccount(session, backend, input.expectedAccount);
-        const result = await runOnboardingAction(input, new OnboardingClient(scoped, backend, options.signal));
+        const client = new OnboardingClient(scoped, backend, options.signal);
+        if (input.action === 'onboarding-check') {
+          const { checklist, check, stale } = await runOnboardingCheck(input, client, { host, session: scoped, env, signal: options.signal });
+          if (input.expectedAccount !== undefined) await scoped.status(backend, true);
+          const waiting = check?.items.find(item => !item.done);
+          const summary = stale ? 'That step is not on your checklist any more; the checklist was read again.' : !check ? 'There is nothing to check on this computer for that step.'
+            : check.marked ? 'Everything is set up on this computer. The step is done.' : waiting ? `${waiting.label}: not done yet.${waiting.detail ? ` ${waiting.detail}` : ''}` : 'Everything is set up on this computer.';
+          return safeResult({ schemaVersion: 1, action, status: 'success', summary, data: { checklist, check } });
+        }
+        const result = await runOnboardingAction(input, client);
         if (input.expectedAccount !== undefined) await scoped.status(backend, true);
         return safeResult({ schemaVersion: 1, action, ...result });
       }

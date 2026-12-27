@@ -44,6 +44,8 @@ export type OnboardingStep = {
   note: string | null;
   /** On a step done in the code assistant: what completes it; null otherwise. */
   completedWhen: string | null;
+  /** What devtools checks on this computer for the step, as the platform cannot see it; null when the platform records the step itself. */
+  localCheck: 'repository_setup' | null;
   /** What the step's status mark says: the platform's label, else its status made readable. */
   label: string;
   /** The platform's label for `scope`, else its value made readable. */
@@ -90,15 +92,19 @@ export type OnboardingChecklist = {
 export type OnboardingRequest = { backend?: string; expectedAccount?: string } & (
   | { action: 'onboarding' }
   | { action: 'onboarding-step'; stepKey: string; stepAction: string }
+  /** `copy` is a folder the host knows as one; `mark: false` checks without marking the step done. */
+  | { action: 'onboarding-check'; stepKey: string; baseDir: string; copy?: string; mark?: boolean }
   | { action: 'onboarding-link'; commandCenterUrl: string }
 );
 
-export const ONBOARDING_ACTIONS = ['onboarding', 'onboarding-step', 'onboarding-link'] as const;
+export const ONBOARDING_ACTIONS = ['onboarding', 'onboarding-step', 'onboarding-check', 'onboarding-link'] as const;
 export function isOnboardingAction(action: unknown): action is OnboardingRequest['action'] {
   return typeof action === 'string' && (ONBOARDING_ACTIONS as readonly string[]).includes(action);
 }
 
 const STEP_KEY = /^[a-z][a-z0-9_]{0,63}$/;
+/** The steps whose completion only this computer shows. The platform does not say which they are, so they are named here. */
+const LOCAL_CHECKS: Record<string, 'repository_setup'> = { push_tutorial_repository: 'repository_setup' };
 
 /** `run_migration_job` as "Run migration job". */
 function readableKey(key: string): string {
@@ -128,6 +134,7 @@ function parseStep(value: unknown): ParsedStep | null {
     answer: words(value.answer), repositoryName: words(value.repository_name), repositoryUid: words(value.repository_uid),
     unlocks: Array.isArray(value.unlocks) ? value.unlocks.map(words).filter((item): item is string => item !== null) : [],
     note: words(value.note), completedWhen: words(value.completed_when),
+    localCheck: place === 'harness' && Object.hasOwn(LOCAL_CHECKS, key) ? LOCAL_CHECKS[key] : null,
     label: words(value.status_label) ?? readableKey(state.turnedOff ? 'turned_off' : status), scopeLabel: words(value.scope_label) ?? readableKey(scope),
     placeLabel: words(value.place_label) ?? (place === 'harness' ? null : readableKey(place)), actions: stepActions(value.actions, state) };
 }
@@ -188,11 +195,12 @@ export function onboardingSummary(checklist: OnboardingChecklist): string {
   const position = tutorial?.title ? `${tutorial.title}, step ${tutorial.stepKeys.indexOf(current.key) + 1} of ${tutorial.stepKeys.length}` : `step ${current.number}`;
   const repository = current.repositoryName
     ? `, in the repository ${current.repositoryName}${current.repositoryUid ? ` (UID ${current.repositoryUid})` : ''}` : '';
-  // How to do a harness step is the tutorial in its repository, not words of the platform or of devtools. A repository
-  // not on this computer yet is set up first, so there is a tutorial to read.
+  // How to do a harness step is the tutorial in its repository, not words of the platform or of devtools. Setting that
+  // repository up here is the person's press in the host, which then checks it and marks its step done.
   const name = current.repositoryName, setUp = name && current.repositoryUid
-    ? `. If ${name} is not set up on this computer yet, first set it up with \`mainsequence code-repository set-up-locally ${current.repositoryUid}\`, which leaves it connected to MainSequence; then follow` : ' by following';
-  const tutorialGuidance = name ? `${setUp} the tutorial and guidance in ${name} (its AGENTS.md) until the step is complete` : '';
+    ? `. If ${name} is not set up on this computer yet, the person sets it up from MainSequence first; then follow` : ' by following';
+  const tutorialGuidance = current.localCheck ? '. The person presses Set up locally on this step in MainSequence, which checks it on this computer and marks it done'
+    : name ? `${setUp} the tutorial and guidance in ${name} (its AGENTS.md) until the step is complete` : '';
   const place = current.place === 'harness' ? `, done here in the code assistant${tutorialGuidance}` : ` (${current.placeLabel})`;
   const completedWhen = current.place === 'harness' && current.completedWhen ? ` ${current.completedWhen}` : '';
   return `${counts} Next: ${position}, ${current.title}${repository}${place}.${completedWhen}${unreadable}`;
@@ -204,8 +212,15 @@ function validString(value: unknown): value is string {
 
 export function validateOnboardingRequest(request: OnboardingRequest): void {
   if (request.backend !== undefined && typeof request.backend !== 'string') throw new ToolingError('INVALID_REQUEST', 'Backend must be a URL string.');
-  if (request.action === 'onboarding-step') {
+  if (request.action === 'onboarding-step' || request.action === 'onboarding-check') {
     if (typeof request.stepKey !== 'string' || !STEP_KEY.test(request.stepKey)) throw new ToolingError('INVALID_REQUEST', 'Name the onboarding step by its key.');
+  }
+  if (request.action === 'onboarding-check') {
+    if (!validString(request.baseDir)) throw new ToolingError('INVALID_REQUEST', 'Name the repositories folder.');
+    if (request.copy !== undefined && !validString(request.copy)) throw new ToolingError('INVALID_REQUEST', 'The copy must be a folder path.');
+    if (request.mark !== undefined && typeof request.mark !== 'boolean') throw new ToolingError('INVALID_REQUEST', 'mark must be a boolean.');
+  }
+  if (request.action === 'onboarding-step') {
     if (typeof request.stepAction !== 'string' || !STEP_KEY.test(request.stepAction)) throw new ToolingError('INVALID_REQUEST', `Name one of the step's actions, such as ${ONBOARDING_STEP_ACTIONS.join(', ')}.`);
   }
   if (request.action === 'onboarding-link' && !validString(request.commandCenterUrl)) throw new ToolingError('INVALID_REQUEST', 'Set the Command Center URL in the settings to open Command Center.');
@@ -258,7 +273,7 @@ export async function openCommandCenter(commandCenterUrl: string, host: Pick<Hos
 }
 
 /** The `onboarding` and `onboarding-step` actions for `createDevTools().dispatch()`. */
-export async function runOnboardingAction(request: Exclude<OnboardingRequest, { action: 'onboarding-link' }>, client: OnboardingClient) {
+export async function runOnboardingAction(request: Extract<OnboardingRequest, { action: 'onboarding' | 'onboarding-step' }>, client: OnboardingClient) {
   if (request.action === 'onboarding') {
     const checklist = await client.read();
     return { status: 'success' as const, summary: onboardingSummary(checklist), data: checklist };

@@ -1,6 +1,9 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs/promises');
+const path = require('node:path');
 const { createDevTools, createNodeHost, parseOnboardingChecklist, onboardingSummary, OnboardingClient, ToolingError } = require('../dist');
+const { project, git } = require('./helpers.cjs');
 
 const backend = 'https://fixture.example';
 const step = (key, extra = {}) => ({ key, scope: 'user', place: 'command_center', status: 'todo', turned_off: false, completed_at: null, completed_how: null, ...extra });
@@ -88,14 +91,15 @@ test("a step done in the code assistant is guided by its repository's tutorial, 
     ['repo-uid', 'Done in your code assistant, as you follow the tutorial in example-tutorial.', 'Done when its migration job succeeded.', false]);
   assert.deepEqual(checklist.tutorials.map(t => [t.title, t.introduction]), [['Build your own project', { text: 'Build one of your own.', points: ['Yours'] }]]);
   assert.equal(onboardingSummary(checklist), '1 of 2 onboarding steps done. Next: Build your own project, step 2 of 2, Run the migration job, '
-    + 'in the repository example-tutorial (UID repo-uid), done here in the code assistant. If example-tutorial is not set up on this computer yet, first set it up with '
-    + '`mainsequence code-repository set-up-locally repo-uid`, which leaves it connected to MainSequence; then follow the tutorial and guidance in example-tutorial (its AGENTS.md) '
+    + 'in the repository example-tutorial (UID repo-uid), done here in the code assistant. If example-tutorial is not set up on this computer yet, '
+    + 'the person sets it up from MainSequence first; then follow the tutorial and guidance in example-tutorial (its AGENTS.md) '
     + 'until the step is complete. Done when its migration job succeeded.');
   // A step reads the same with or without the instructions an older platform sent.
   const older = read({ instructions: 'Push example-tutorial and follow the migration job.' });
   assert.deepEqual(older, checklist);
   assert.equal(onboardingSummary(older), onboardingSummary(checklist));
   // Before the repository has a UID there is nothing to set up: the summary sends to its tutorial.
+  assert.doesNotMatch(onboardingSummary(checklist), /set-up-locally/, 'no command the person may not have');
   assert.match(onboardingSummary(read({ repository_uid: null })), /, done here in the code assistant by following the tutorial and guidance in example-tutorial \(its AGENTS\.md\) until the step is complete\. Done when/);
   // Without a repository, the summary names none and still says what completes the step.
   assert.equal(onboardingSummary(read({ repository_name: null, repository_uid: null })), '1 of 2 onboarding steps done. Next: Build your own project, step 2 of 2, '
@@ -206,4 +210,99 @@ test('onboarding-link opens Command Center at its app root and refuses other lin
   }
   assert.equal(f.state.opened.length, 1);
   assert.equal(f.calls.length, 0);
+});
+
+// The step the platform cannot see: its repository, on this computer.
+const setupStep = extra => step('push_tutorial_repository', { place: 'harness', tutorial: 'own_project', title: 'Set up your repository', repository_name: 'Shared', ...extra });
+async function setupFixture(t, { repositories, steps = [setupStep()], branch = {}, binding = {} } = {}) {
+  const p = await project(t, 'python', false), baseDir = path.join(p.base, 'repositories'), calls = [], state = { steps };
+  const repository = { uid: 'repo-1', code_repository_name: 'Shared', code_repository_type: 'python', primary_language: 'python', framework: 'none', github_repository_binding_uid: 'binding-1', branches: [{ uid: 'branch-1', repository_branch: 'main' }] };
+  const routes = {
+    '/api/v1/users/me/': () => ({ username: 'fixture', organization: { name: 'Fixture Org' } }),
+    '/api/v1/onboarding/': () => body(state.steps),
+    '/api/v1/onboarding/steps/push_tutorial_repository/': () => { Object.assign(state.steps[0], { status: 'done', completed_how: 'marked' }); return body(state.steps); },
+    '/api/v1/code-repositories/': () => ({ results: repositories ?? [repository] }), '/api/v1/code-repositories/repo-1/': () => repository,
+    '/api/v1/code-repository-branches/branch-1/': () => ({ uid: 'branch-1', code_repository_uid: 'repo-1', code_repository_name: 'Shared', repository_branch: 'main', github_repository_binding_uid: 'binding-1', is_initialized: true, ...branch }),
+    '/api/v1/github-repository-bindings/binding-1/': () => ({ uid: 'binding-1', code_repository_uid: 'repo-1', code_repository_name: 'Shared', repo_name: 'Shared', github_full_name: 'Example/Shared', git_ssh_url: 'git@github.com:Example/Shared.git', ...binding }),
+  };
+  const fetch = async (url, init = {}) => {
+    const route = new URL(url).pathname; calls.push({ path: route, method: init.method || 'GET', body: init.body ? JSON.parse(init.body) : undefined });
+    return routes[route] ? Response.json(routes[route]()) : Response.json({ detail: 'not found' }, { status: 404 });
+  };
+  const devtools = createDevTools({ host: createNodeHost(), env: { ...process.env, MAINSEQUENCE_ENDPOINT: backend, MAINSEQUENCE_ACCESS_TOKEN: 'synthetic-secret' }, fetch });
+  return { p, baseDir, calls, state, destination: path.join(baseDir, 'fixture-org', 'projects', 'shared-repo-1'), posts: () => calls.filter(call => call.method === 'POST'),
+    check: (args = {}) => devtools.dispatch({ action: 'onboarding-check', backend, expectedAccount: 'fixture', stepKey: 'push_tutorial_repository', baseDir, ...args }) };
+}
+const doneItems = result => result.data.check.items.map(item => item.done);
+
+test('only the step this computer shows is checked here, and the platform decides where it is done', () => {
+  const read = steps => parseOnboardingChecklist(body(steps)).steps.map(item => item.localCheck);
+  assert.deepEqual(read([setupStep(), step('run_migration_job', { place: 'harness' }), setupStep({ place: 'command_center' })]), ['repository_setup', null, null]);
+  assert.match(onboardingSummary(parseOnboardingChecklist(body([setupStep()]))), /The person presses Set up locally on this step in MainSequence, which checks it on this computer and marks it done\./);
+});
+
+test('onboarding-check marks the step done only once the repository is here and connected', async t => {
+  const f = await setupFixture(t);
+  // No copy yet: it says which branch goes where, and marks nothing.
+  let result = await f.check();
+  assert.equal(result.status, 'success', JSON.stringify(result));
+  assert.deepEqual(doneItems(result), [true, false, false]);
+  assert.deepEqual([result.data.check.setup, result.data.check.repositoryUid, result.data.check.marked], [{ branch: 'main', destination: f.destination }, 'repo-1', false]);
+  // A copy that names no address, or another one, is not connected.
+  result = await f.check({ copy: f.p.root });
+  assert.deepEqual(doneItems(result), [true, true, false]); assert.equal(result.data.check.setup, null);
+  await fs.writeFile(path.join(f.p.root, '.env'), 'MAINSEQUENCE_ENDPOINT=https://other.example\n');
+  assert.deepEqual(doneItems(await f.check({ copy: f.p.root })), [true, true, false]);
+  assert.deepEqual(f.posts(), [], 'nothing was marked');
+  // Connected: every check passes. Without `mark` the person's Redo stands.
+  await fs.writeFile(path.join(f.p.root, '.env'), `MAINSEQUENCE_ENDPOINT=${backend}/\n`);
+  result = await f.check({ copy: f.p.root, mark: false });
+  assert.deepEqual([result.data.check.passed, result.data.check.marked, f.posts().length], [true, false, 0]);
+  result = await f.check({ copy: f.p.root });
+  assert.deepEqual([result.data.check.passed, result.data.check.marked, result.data.checklist.steps[0].status], [true, true, 'done']);
+  assert.deepEqual(f.posts(), [{ path: '/api/v1/onboarding/steps/push_tutorial_repository/', method: 'POST', body: { action: 'mark_done' } }]);
+  assert.equal(result.summary, 'Everything is set up on this computer. The step is done.');
+  // A step already done is not checked or marked again.
+  result = await f.check({ copy: f.p.root });
+  assert.deepEqual([result.data.check, f.posts().length], [null, 1]);
+  assert.doesNotMatch(JSON.stringify(result), /synthetic-secret/);
+});
+
+test('onboarding-check finds the copy setup makes, and never takes another folder for it', async t => {
+  const f = await setupFixture(t);
+  await fs.mkdir(path.dirname(f.destination), { recursive: true });
+  // A folder in its place that is no copy: setup would refuse it, so it is not offered.
+  await fs.mkdir(f.destination);
+  let result = await f.check();
+  assert.deepEqual([doneItems(result), result.data.check.setup], [[true, false, false], null]);
+  assert.match(result.data.check.items[1].detail, /is not a working copy of this repository/);
+  await fs.rmdir(f.destination);
+  await fs.cp(f.p.root, f.destination, { recursive: true });
+  git(f.destination, ['remote', 'set-url', 'origin', 'git@github.com:Example/Other.git']);
+  assert.deepEqual(doneItems(await f.check()), [true, false, false], 'a copy of another repository');
+  git(f.destination, ['remote', 'set-url', 'origin', 'git@github.com:Example/Shared.git']);
+  await fs.writeFile(path.join(f.destination, '.env'), `MAINSEQUENCE_ENDPOINT=${backend}\n`);
+  git(f.destination, ['checkout', '-q', '-b', 'mine']);
+  result = await f.check();
+  assert.match(result.data.check.items[2].detail, /Its branch mine is not on Main Sequence/); assert.deepEqual(f.posts(), []);
+  git(f.destination, ['checkout', '-q', 'main']);
+  assert.equal((await f.check()).data.check.marked, true);
+});
+
+test('onboarding-check says what is missing before the repository can be set up', async t => {
+  const missing = await setupFixture(t, { repositories: [] });
+  let result = await missing.check({ copy: missing.p.root });
+  assert.deepEqual([doneItems(result), result.data.check.setup, missing.posts()], [[false, false, false], null, []]);
+  assert.match(result.summary, /Repository on Main Sequence: not done yet\. Shared is not in your organization yet\. Create it in Command Center with exactly this name\./);
+  // Two repositories with one name: only the platform's UID says which.
+  const two = await setupFixture(t, { repositories: ['repo-1', 'repo-2'].map(uid => ({ uid, code_repository_name: 'Shared', code_repository_type: 'python', primary_language: 'python', framework: 'none', branches: [{ uid: 'branch-1', repository_branch: 'main' }] })) });
+  assert.deepEqual(doneItems(await two.check()), [false, false, false]);
+  two.state.steps[0].repository_uid = 'repo-1';
+  assert.deepEqual(doneItems(await two.check()), [true, false, false]);
+  const creating = await setupFixture(t, { branch: { is_initialized: false } });
+  assert.match((await creating.check()).data.check.items[0].detail, /has not finished initializing/);
+  // Bad requests send nothing.
+  const sent = creating.calls.length;
+  for (const args of [{ stepKey: '../x' }, { baseDir: '' }, { copy: 7 }, { mark: 'yes' }]) assert.equal((await creating.check(args)).error.code, 'INVALID_REQUEST');
+  assert.equal(creating.calls.length, sent);
 });

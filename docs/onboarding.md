@@ -11,6 +11,7 @@ for the hosts, as the signed-in person.
 | --- | --- | --- |
 | `onboarding` | Reads `GET /api/v1/onboarding/` | The checklist |
 | `onboarding-step` | Posts `{"action": stepAction}` to `POST /api/v1/onboarding/steps/{stepKey}/`; `stepAction` is one of the step's `actions` | The whole checklist again |
+| `onboarding-check` | Checks on this computer the step named by `stepKey`, when its `localCheck` is set, and marks it done once every check passes. Takes `baseDir` (the repositories folder), and optionally `copy` (a folder the host knows as a copy) and `mark: false` (check without marking) | `{ checklist, check }` |
 | `onboarding-link` | Opens Command Center at its app root (`/app`) from the host's `commandCenterUrl` | `{ url }` |
 
 `onboarding` and `onboarding-step` accept `backend` and `expectedAccount` like the other
@@ -74,10 +75,13 @@ other than 401 and 403 keep the HTTP status as `ToolingError.httpStatus`.
 - `completedWhen` is what completes a `harness` step, and is null on steps done elsewhere. How to
   do a `harness` step is the tutorial in its repository: the repository holds it together with the
   guidance its code assistant reads (`AGENTS.md`). A repository that is not set up on the person's
-  computer yet is set up first with `mainsequence code-repository set-up-locally <repositoryUid>`,
-  which leaves it connected to MainSequence; then there is a tutorial to follow. The platform sends
+  computer yet is set up first with the `setup` action, which leaves it connected to MainSequence;
+  then there is a tutorial to follow. The platform sends
   no instructions, and a step reads the same with or without an `instructions` field. A host guides
   a `harness` step by that tutorial and `completedWhen`; it never makes up the step's words.
+- `localCheck` is `repository_setup` on the `harness` step that sets the repository up on the
+  person's computer, which the platform cannot see, and null on every other step. The platform does
+  not say which step that is, so devtools names it by its key.
 - `label`, `scopeLabel` and `placeLabel` are the platform's `status_label`, `scope_label` and
   `place_label`, else the value made readable. `placeLabel` is null for a `harness` step without one.
 - `actions` are the platform's. While it lists none, they are the ones its step route takes in the
@@ -89,15 +93,33 @@ other than 401 and 403 keep the HTTP status as `ToolingError.httpStatus`.
 
 The result's `summary` says the same in one line, such as "3 of 5 onboarding steps done. Next:
 Own project, step 2 of 3, Run migration job, in the repository example-tutorial (UID 6f0c…),
-done here in the code assistant. If example-tutorial is not set up on this computer yet, first set
-it up with `mainsequence code-repository set-up-locally 6f0c…`, which leaves it connected to
-MainSequence; then follow the tutorial and guidance in example-tutorial (its AGENTS.md) until the
+done here in the code assistant. If example-tutorial is not set up on this computer yet, the person
+sets it up from MainSequence first; then follow the tutorial and guidance in example-tutorial (its AGENTS.md) until the
 step is complete. Done when a run of the migration job from example-tutorial succeeded.", so a
-model can repeat it. For a `harness` step it names the repository and its UID, says how to set it
+model can repeat it. For a `harness` step it names the repository and its UID, says who sets it
 up on this computer when it is not there yet and to follow its tutorial and `AGENTS.md`, and ends
 with the platform's `completedWhen`, so the model knows where the steps are and when the step is
-complete. Before the repository has a UID, the summary only sends to its tutorial. Devtools writes
+complete. Before the repository has a UID, the summary only sends to its tutorial. For a step
+with `localCheck` it says that the person presses Set up locally. Devtools writes
 no step-specific words of its own.
+
+## The check on this computer
+
+`onboarding-check` reads the checklist and checks the step's repository, in this order:
+
+1. `repository`: it is in the Organization, found by the step's `repositoryUid`, else as the only
+   one with exactly its `repositoryName`; its branch is initialized and it is linked to GitHub.
+2. `copy`: a working copy is on this computer, at `copy` or where `setup` clones it. Its Git origin
+   must be the repository's; a folder's name proves nothing.
+3. `connection`: the copy's `.env` names the backend in `MAINSEQUENCE_ENDPOINT`, and its branch is
+   one the platform has.
+
+`check.items` has each one with its `label`, `done` and a `detail` that says what is missing.
+`check.setup` is the `branch` and `destination` for `setup` when there is no copy yet, and
+`check.connect` is true when `env-cleanup` on `check.root` is all that is missing. The check writes
+nothing on the computer. When `check.passed` is true and the step offers `mark_done`, devtools sends
+it and answers with the new checklist and `check.marked` true. `check` is null for a step that is
+settled or has no `localCheck`: such a step is never marked by devtools.
 
 ## What hosts do
 
@@ -111,5 +133,7 @@ no step-specific words of its own.
   returns from Command Center. Never poll.
 - Give the model the read (`onboarding`) only. Marking, turning off, turning on and redoing a
   step are the person's own actions in the pane. When `completedWhen` says the step is marked
-  done, as after a local setup the platform cannot see, the model checks that the rest of it holds,
-  then asks the person to mark it done there.
+  done, the model checks that the rest of it holds, then asks the person to mark it done there.
+- For a step with `localCheck`, offer `setup` with `check.setup`, after the person confirms the
+  branch and the folder, and send `onboarding-check` when the step is shown, after the setup and
+  when the person asks. After the person's `redo`, send `mark: false` until they ask again.
