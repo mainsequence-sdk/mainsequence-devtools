@@ -44,7 +44,7 @@ export type OnboardingStep = {
   note: string | null;
   /** On a step done in the code assistant: what completes it; null otherwise. */
   completedWhen: string | null;
-  /** What devtools checks on this computer for the step, as the platform cannot see it; null when the platform records the step itself. */
+  /** What the platform asks the client to check on this computer (`local_check`), as it cannot see it; null when it asks nothing, or a check this version does not know. */
   localCheck: 'repository_setup' | null;
   /** What the step's status mark says: the platform's label, else its status made readable. */
   label: string;
@@ -103,8 +103,6 @@ export function isOnboardingAction(action: unknown): action is OnboardingRequest
 }
 
 const STEP_KEY = /^[a-z][a-z0-9_]{0,63}$/;
-/** The steps whose completion only this computer shows. The platform does not say which they are, so they are named here. */
-const LOCAL_CHECKS: Record<string, 'repository_setup'> = { push_tutorial_repository: 'repository_setup' };
 
 /** `run_migration_job` as "Run migration job". */
 function readableKey(key: string): string {
@@ -134,7 +132,7 @@ function parseStep(value: unknown): ParsedStep | null {
     answer: words(value.answer), repositoryName: words(value.repository_name), repositoryUid: words(value.repository_uid),
     unlocks: Array.isArray(value.unlocks) ? value.unlocks.map(words).filter((item): item is string => item !== null) : [],
     note: words(value.note), completedWhen: words(value.completed_when),
-    localCheck: place === 'harness' && Object.hasOwn(LOCAL_CHECKS, key) ? LOCAL_CHECKS[key] : null,
+    localCheck: place === 'harness' && value.local_check === 'repository_setup' ? 'repository_setup' : null,
     label: words(value.status_label) ?? readableKey(state.turnedOff ? 'turned_off' : status), scopeLabel: words(value.scope_label) ?? readableKey(scope),
     placeLabel: words(value.place_label) ?? (place === 'harness' ? null : readableKey(place)), actions: stepActions(value.actions, state) };
 }

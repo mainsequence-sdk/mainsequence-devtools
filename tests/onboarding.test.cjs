@@ -213,7 +213,7 @@ test('onboarding-link opens Command Center at its app root and refuses other lin
 });
 
 // The step the platform cannot see: its repository, on this computer.
-const setupStep = extra => step('push_tutorial_repository', { place: 'harness', tutorial: 'own_project', title: 'Set up your repository', repository_name: 'Shared', ...extra });
+const setupStep = extra => step('push_tutorial_repository', { place: 'harness', tutorial: 'own_project', title: 'Set up your repository', repository_name: 'Shared', local_check: 'repository_setup', ...extra });
 async function setupFixture(t, { repositories, steps = [setupStep()], branch = {}, binding = {} } = {}) {
   const p = await project(t, 'python', false), baseDir = path.join(p.base, 'repositories'), calls = [], state = { steps };
   const repository = { uid: 'repo-1', code_repository_name: 'Shared', code_repository_type: 'python', primary_language: 'python', framework: 'none', github_repository_binding_uid: 'binding-1', branches: [{ uid: 'branch-1', repository_branch: 'main' }] };
@@ -235,9 +235,11 @@ async function setupFixture(t, { repositories, steps = [setupStep()], branch = {
 }
 const doneItems = result => result.data.check.items.map(item => item.done);
 
-test('only the step this computer shows is checked here, and the platform decides where it is done', () => {
+test('the platform says which step is checked on this computer, whatever its key', () => {
   const read = steps => parseOnboardingChecklist(body(steps)).steps.map(item => item.localCheck);
-  assert.deepEqual(read([setupStep(), step('run_migration_job', { place: 'harness' }), setupStep({ place: 'command_center' })]), ['repository_setup', null, null]);
+  assert.deepEqual(read([setupStep(), step('a_new_key', { place: 'harness', local_check: 'repository_setup' })]), ['repository_setup', 'repository_setup']);
+  // Not asked, a check this version does not know, or a step done elsewhere: nothing is checked, and the step is still read.
+  assert.deepEqual(read([null, undefined, 'another_check', 7].map(local_check => setupStep({ local_check })).concat(setupStep({ place: 'command_center' }))), [null, null, null, null, null]);
   assert.match(onboardingSummary(parseOnboardingChecklist(body([setupStep()]))), /The person presses Set up locally on this step in MainSequence, which checks it on this computer and marks it done\./);
 });
 

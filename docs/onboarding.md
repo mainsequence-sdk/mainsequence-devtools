@@ -79,9 +79,9 @@ other than 401 and 403 keep the HTTP status as `ToolingError.httpStatus`.
   then there is a tutorial to follow. The platform sends
   no instructions, and a step reads the same with or without an `instructions` field. A host guides
   a `harness` step by that tutorial and `completedWhen`; it never makes up the step's words.
-- `localCheck` is `repository_setup` on the `harness` step that sets the repository up on the
-  person's computer, which the platform cannot see, and null on every other step. The platform does
-  not say which step that is, so devtools names it by its key.
+- `localCheck` is the platform's `local_check`: `repository_setup` on the `harness` step that sets
+  the repository up on the person's computer, which the platform cannot see. It is null on every
+  other step, when the platform sends no `local_check`, and for a check this version does not know.
 - `label`, `scopeLabel` and `placeLabel` are the platform's `status_label`, `scope_label` and
   `place_label`, else the value made readable. `placeLabel` is null for a `harness` step without one.
 - `actions` are the platform's. While it lists none, they are the ones its step route takes in the
