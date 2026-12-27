@@ -88,12 +88,15 @@ test("a step done in the code assistant is guided by its repository's tutorial, 
     ['repo-uid', 'Done in your code assistant, as you follow the tutorial in example-tutorial.', 'Done when its migration job succeeded.', false]);
   assert.deepEqual(checklist.tutorials.map(t => [t.title, t.introduction]), [['Build your own project', { text: 'Build one of your own.', points: ['Yours'] }]]);
   assert.equal(onboardingSummary(checklist), '1 of 2 onboarding steps done. Next: Build your own project, step 2 of 2, Run the migration job, '
-    + 'in the repository example-tutorial (UID repo-uid), done here in the code assistant by following the tutorial and guidance in example-tutorial (its AGENTS.md) '
+    + 'in the repository example-tutorial (UID repo-uid), done here in the code assistant. If example-tutorial is not set up on this computer yet, first set it up with '
+    + '`mainsequence code-repository set-up-locally repo-uid`, which leaves it connected to MainSequence; then follow the tutorial and guidance in example-tutorial (its AGENTS.md) '
     + 'until the step is complete. Done when its migration job succeeded.');
   // A step reads the same with or without the instructions an older platform sent.
   const older = read({ instructions: 'Push example-tutorial and follow the migration job.' });
   assert.deepEqual(older, checklist);
   assert.equal(onboardingSummary(older), onboardingSummary(checklist));
+  // Before the repository has a UID there is nothing to set up: the summary sends to its tutorial.
+  assert.match(onboardingSummary(read({ repository_uid: null })), /, done here in the code assistant by following the tutorial and guidance in example-tutorial \(its AGENTS\.md\) until the step is complete\. Done when/);
   // Without a repository, the summary names none and still says what completes the step.
   assert.equal(onboardingSummary(read({ repository_name: null, repository_uid: null })), '1 of 2 onboarding steps done. Next: Build your own project, step 2 of 2, '
     + 'Run the migration job, done here in the code assistant. Done when its migration job succeeded.');

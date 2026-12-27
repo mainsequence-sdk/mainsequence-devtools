@@ -188,9 +188,11 @@ export function onboardingSummary(checklist: OnboardingChecklist): string {
   const position = tutorial?.title ? `${tutorial.title}, step ${tutorial.stepKeys.indexOf(current.key) + 1} of ${tutorial.stepKeys.length}` : `step ${current.number}`;
   const repository = current.repositoryName
     ? `, in the repository ${current.repositoryName}${current.repositoryUid ? ` (UID ${current.repositoryUid})` : ''}` : '';
-  // How to do a harness step is the tutorial in its repository, not words of the platform or of devtools.
-  const tutorialGuidance = current.repositoryName
-    ? ` by following the tutorial and guidance in ${current.repositoryName} (its AGENTS.md) until the step is complete` : '';
+  // How to do a harness step is the tutorial in its repository, not words of the platform or of devtools. A repository
+  // not on this computer yet is set up first, so there is a tutorial to read.
+  const name = current.repositoryName, setUp = name && current.repositoryUid
+    ? `. If ${name} is not set up on this computer yet, first set it up with \`mainsequence code-repository set-up-locally ${current.repositoryUid}\`, which leaves it connected to MainSequence; then follow` : ' by following';
+  const tutorialGuidance = name ? `${setUp} the tutorial and guidance in ${name} (its AGENTS.md) until the step is complete` : '';
   const place = current.place === 'harness' ? `, done here in the code assistant${tutorialGuidance}` : ` (${current.placeLabel})`;
   const completedWhen = current.place === 'harness' && current.completedWhen ? ` ${current.completedWhen}` : '';
   return `${counts} Next: ${position}, ${current.title}${repository}${place}.${completedWhen}${unreadable}`;
