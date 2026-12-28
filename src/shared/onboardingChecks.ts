@@ -1,6 +1,6 @@
 import * as fs from 'fs/promises';
 import { HostServices, SessionService, ToolingError } from './models';
-import { canonicalRepositoryDir, listRepositories, projectContext, readProjectEnv, repositoriesFolder, repositorySetupInfo } from './repositories';
+import { canonicalRepositoryDir, findLocalRepository, listRepositories, projectContext, readProjectEnv, repositoriesFolder, repositorySetupInfo } from './repositories';
 import type { CodeRepository } from './repositoryModels';
 import { repositorySshKeyIdentity } from './repositoryIdentity';
 import { requireBackend } from './session';
@@ -82,7 +82,9 @@ export async function checkRepositorySetup(step: OnboardingStep, input: { backen
   if (!info.binding.git_ssh_url) { repositoryItem.detail = 'It is not linked to GitHub yet.'; return answer(found); }
   repositoryItem.done = true;
   const identity = repositorySshKeyIdentity(info.binding.git_ssh_url).identity;
-  const destination = canonicalRepositoryDir(repositoriesFolder(input.baseDir), info.orgSlug, repository.uid, repository.code_repository_name);
+  // Where setup looks too: a checkout already in either repositories folder is used, never cloned again.
+  const base = repositoriesFolder(input.baseDir), place = [base, info.orgSlug, repository.uid, repository.code_repository_name] as const;
+  const destination = await findLocalRepository(...place) ?? canonicalRepositoryDir(...place);
   // The folder the host knows comes first: a copy anywhere on this computer counts.
   let copy: Awaited<ReturnType<typeof copyAt>> = null;
   for (const root of [input.copy, destination]) if (root && !copy) copy = await copyAt(host, root, identity, input.backend, env, signal);

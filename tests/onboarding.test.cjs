@@ -230,7 +230,7 @@ async function setupFixture(t, { repositories, steps = [setupStep()], branch = {
     return routes[route] ? Response.json(routes[route]()) : Response.json({ detail: 'not found' }, { status: 404 });
   };
   const devtools = createDevTools({ host: createNodeHost(), env: { ...process.env, MAINSEQUENCE_ENDPOINT: backend, MAINSEQUENCE_ACCESS_TOKEN: 'synthetic-secret' }, fetch });
-  return { p, baseDir, calls, state, destination: path.join(baseDir, 'fixture-org', 'projects', 'shared-repo-1'), posts: () => calls.filter(call => call.method === 'POST'),
+  return { p, baseDir, calls, state, destination: path.join(baseDir, 'fixture-org', 'code-repositories', 'shared-repo-1'), earlier: path.join(baseDir, 'fixture-org', 'projects', 'old-name-repo-1'), posts: () => calls.filter(call => call.method === 'POST'),
     check: (args = {}) => devtools.dispatch({ action: 'onboarding-check', backend, expectedAccount: 'fixture', stepKey: 'push_tutorial_repository', baseDir, ...args }) };
 }
 const doneItems = result => result.data.check.items.map(item => item.done);
@@ -288,6 +288,16 @@ test('onboarding-check finds the copy setup makes, and never takes another folde
   result = await f.check();
   assert.match(result.data.check.items[2].detail, /Its branch mine is not on Main Sequence/); assert.deepEqual(f.posts(), []);
   git(f.destination, ['checkout', '-q', 'main']);
+  assert.equal((await f.check()).data.check.marked, true);
+});
+
+test('onboarding-check uses a copy already in the projects folder, under any name', async t => {
+  const f = await setupFixture(t);
+  await fs.cp(f.p.root, f.earlier, { recursive: true });
+  let result = await f.check();
+  // Setup would refuse a second clone, so none is offered: only the connection is missing.
+  assert.deepEqual([doneItems(result), result.data.check.setup, result.data.check.connect], [[true, true, false], null, true]);
+  await fs.writeFile(path.join(f.earlier, '.env'), `MAINSEQUENCE_ENDPOINT=${backend}\n`);
   assert.equal((await f.check()).data.check.marked, true);
 });
 
