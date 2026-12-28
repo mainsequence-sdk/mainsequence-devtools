@@ -134,7 +134,32 @@ export function repositoriesFolder(value: unknown, home: string = os.homedir(), 
 export function safeSlug(value: string): string {
   return String(value || 'code-repository').toLowerCase().replace(/[^a-z0-9-_]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 64) || 'code-repository';
 }
+/** The folders of one organization that hold repository checkouts. New ones go in the first,
+ * `code-repositories`; `projects` is only read, so a checkout already there is reused, never cloned again. */
+export function localRepositoryRoots(base: string, org: string): [string, string] {
+  const folder = path.join(path.resolve(base), safeSlug(org));
+  return [path.join(folder, 'code-repositories'), path.join(folder, 'projects')];
+}
 export function canonicalRepositoryDir(base: string, org: string, uid: string, name: string): string {
   if (!/^[A-Za-z0-9._-]+$/.test(uid) || uid === '.' || uid === '..') throw new ToolingError('INVALID_REQUEST', 'The CodeRepository UID must be a filesystem-safe segment.');
-  return path.join(path.resolve(base), safeSlug(org), 'projects', `${safeSlug(name)}-${uid}`);
+  return path.join(localRepositoryRoots(base, org)[0], `${safeSlug(name)}-${uid}`);
+}
+/** The checkout of a repository on this computer, by its UID, whatever name it had when it was cloned. */
+export async function findLocalRepository(base: string, org: string, uid: string, name: string): Promise<string | undefined> {
+  const canonical = canonicalRepositoryDir(base, org, uid, name);
+  const [current, earlier] = localRepositoryRoots(base, org);
+  for (const root of [current, earlier]) {
+    const info = await fs.lstat(root).catch((error: any) => { if (error.code === 'ENOENT') return undefined; throw error; });
+    if (!info?.isDirectory()) continue;
+    let matches = (await fs.readdir(root)).filter(name => !name.startsWith('.') && name.endsWith(`-${uid}`));
+    if (root === earlier) {
+      const checkouts = await Promise.all(matches.map(name => fs.lstat(path.join(root, name, '.git')).then(() => true).catch(() => false)));
+      matches = matches.filter((_, index) => checkouts[index]);
+    }
+    const exact = matches.find(name => name === path.basename(canonical));
+    if (exact) return path.join(root, exact);
+    if (matches.length > 1) throw new ToolingError('INVALID_REQUEST', 'Multiple local repositories match this repository UID. Resolve the duplicate folders first.');
+    if (matches.length === 1) return path.join(root, matches[0]);
+  }
+  return undefined;
 }

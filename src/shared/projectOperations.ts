@@ -2,7 +2,7 @@ import * as fs from 'fs/promises';
 import * as path from 'path';
 import * as crypto from 'crypto';
 import { ActionResult, HostServices, ToolingError } from './models';
-import { git, repositoriesFolder, safeSlug } from './repositories';
+import { git, localRepositoryRoots, repositoriesFolder, safeSlug } from './repositories';
 import { withProjectLock } from './projects';
 import { updateDevcontainerJsonc } from './devcontainerJsonc';
 
@@ -73,12 +73,13 @@ export function createProjectOperations(options: ProjectOperationOptions) {
   async function localContext(request: LocalSelection) {
     const base = await realDirectory(repositoriesFolder(request.baseDir), 'Repositories base folder');
     const org = organization(request.organization);
-    const parent = path.join(base, org, 'projects');
+    const parents = localRepositoryRoots(base, org);
     const requested = absolute(request.root, 'Local repository');
     const item = await fs.lstat(requested).catch(() => { throw new ToolingError('PROJECT_NOT_FOUND', 'The local repository was not found.'); });
     if (!item.isDirectory() || item.isSymbolicLink()) throw new ToolingError('INVALID_REQUEST', 'Only a real local repository directory can be deleted.');
     const real = await fs.realpath(requested);
-    if (path.dirname(real) !== parent || await fs.realpath(parent) !== parent) throw new ToolingError('INVALID_REQUEST', 'The repository must be a direct child of the selected organization projects folder, with no redirected parent.');
+    const parent = path.dirname(real);
+    if (!parents.includes(parent) || await fs.realpath(parent) !== parent) throw new ToolingError('INVALID_REQUEST', 'The repository must be a direct child of the selected organization repositories folder, with no redirected parent.');
     const marker = await fs.lstat(path.join(real, '.git')).catch(() => undefined);
     if (!marker?.isDirectory() || marker.isSymbolicLink()) throw new ToolingError('UNSUPPORTED_ACTION', 'Only standalone local Git repositories can be deleted here. Linked worktrees and submodules must be removed through their owning Git workspace.');
     const context = await repository(real);
@@ -121,19 +122,22 @@ export function createProjectOperations(options: ProjectOperationOptions) {
         const requestedBase = repositoriesFolder(request.baseDir);
         const baseExists = await fs.stat(requestedBase).then(() => true).catch(error => { if (isMissing(error)) return false; throw error; });
         const base = baseExists ? await realDirectory(requestedBase, 'Repositories base folder') : requestedBase;
-        const org = organization(request.organization), organizationRoot = path.join(base, org, 'projects');
+        const org = organization(request.organization), [organizationRoot, earlierRoot] = localRepositoryRoots(base, org);
         if (request.repositories !== undefined && (!Array.isArray(request.repositories) || request.repositories.some(item => !item || typeof item.uid !== 'string' || !/^[A-Za-z0-9._-]+$/.test(item.uid)))) {
           throw new ToolingError('INVALID_REQUEST', 'Local discovery repository identities must be a list of valid UIDs.');
         }
         const parentInfo = await fs.lstat(organizationRoot).catch(error => { if (isMissing(error)) return undefined; throw error; });
-        if (parentInfo && (!parentInfo.isDirectory() || parentInfo.isSymbolicLink() || await fs.realpath(organizationRoot) !== organizationRoot)) throw new ToolingError('INVALID_REQUEST', 'The organization projects folder is redirected outside its canonical location.');
-        const entries = await fs.readdir(organizationRoot, { withFileTypes: true }).catch(error => { if (isMissing(error)) return []; throw error; });
+        if (parentInfo && (!parentInfo.isDirectory() || parentInfo.isSymbolicLink() || await fs.realpath(organizationRoot) !== organizationRoot)) throw new ToolingError('INVALID_REQUEST', 'The organization repositories folder is redirected outside its canonical location.');
+        const earlierInfo = await fs.lstat(earlierRoot).catch(error => { if (isMissing(error)) return undefined; throw error; });
         const items = [];
-        for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
-          if (!entry.isDirectory() || entry.isSymbolicLink() || entry.name.startsWith('.')) continue;
-          const root = path.join(organizationRoot, entry.name);
-          const match = request.repositories?.filter(item => entry.name.endsWith(`-${item.uid}`)).sort((a, b) => b.uid.length - a.uid.length)[0];
-          items.push({ name: match?.name ?? entry.name, path: root, ...(match ? { repositoryUid: match.uid } : {}), isGitRepository: await fs.lstat(path.join(root, '.git')).then(() => true).catch(() => false) });
+        for (const folder of earlierInfo?.isDirectory() ? [organizationRoot, earlierRoot] : [organizationRoot]) {
+          const entries = await fs.readdir(folder, { withFileTypes: true }).catch(error => { if (isMissing(error)) return []; throw error; });
+          for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+            if (!entry.isDirectory() || entry.isSymbolicLink() || entry.name.startsWith('.')) continue;
+            const root = path.join(folder, entry.name);
+            const match = request.repositories?.filter(item => entry.name.endsWith(`-${item.uid}`)).sort((a, b) => b.uid.length - a.uid.length)[0];
+            items.push({ name: match?.name ?? entry.name, path: root, ...(match ? { repositoryUid: match.uid } : {}), isGitRepository: await fs.lstat(path.join(root, '.git')).then(() => true).catch(() => false) });
+          }
         }
         data = { baseDir: base, organization: org, organizationRoot, items };
       } else if (request.action === 'delete-local-preview' || request.action === 'delete-local') {

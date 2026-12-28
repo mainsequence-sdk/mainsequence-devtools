@@ -17,7 +17,9 @@ Every action reads a repositories folder as the MainSequence CLI does
 `mainsequence-dev` is a folder in it, and any other path is an ordinary one. A bare name is
 never resolved against the working directory, which for a Claude, Codex or VS Code host is
 whatever folder its session has open. Setup, local listings, Projects setup and saved
-settings therefore all use one tree, `<base>/<organization>/projects/`, as the CLI does.
+settings therefore all use one tree, `<base>/<organization>/code-repositories/`. Checkouts in
+`<base>/<organization>/projects/` are still listed, reused and deletable; nothing is moved or
+cloned again.
 
 The structured `createDevTools().dispatch` API accepts `mcp-environments` to read
 all authorized organization environments through the existing paginated backend

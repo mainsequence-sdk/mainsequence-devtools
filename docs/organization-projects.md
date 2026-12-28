@@ -32,7 +32,8 @@ URLs without credentials are opened.
 an absolute `baseDir`. After preflight it:
 
 1. Prepares missing repositories in the existing
-   `<base>/<organization>/projects/<repository-name>-<uid>` layout. Existing source
+   `<base>/<organization>/code-repositories/<repository-name>-<uid>` layout. A repository
+   already checked out in `<base>/<organization>/projects/` is reused there. Existing source
    checkouts keep their branch and edits.
 2. Creates or reuses the project's container,
    `<base>/<organization>/organization-projects/<project-name>-<uid>`, beside the
@@ -71,7 +72,7 @@ The resulting layout of a repositories folder:
 
 ```
 <base>/<organization>/
-  projects/<repository>-<uid>/                    one checkout per repository
+  code-repositories/<repository>-<uid>/           one checkout per repository
   organization-projects/<project>-<uid>/          one container per project set up locally
     <Project Name>/                                the folder opened: AGENTS.md or CLAUDE.md
     repositories/<repository>-<uid>/<branch>-<uid>/  the project's branch checkouts
