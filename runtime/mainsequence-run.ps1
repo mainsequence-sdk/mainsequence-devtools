@@ -157,7 +157,14 @@ function Get-Download($name, $version, $base, $platform, $folder, $programs, $di
         Start-Sleep -Milliseconds 250
       }
     }
-  } finally { Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue }
+  } finally {
+    # The program checked above can still be held here too, when another session's is kept: try again for 5 seconds.
+    for ($try = 1; $try -le 20; $try++) {
+      Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
+      if (-not (Test-Path -LiteralPath $work)) { break }
+      Start-Sleep -Milliseconds 250
+    }
+  }
 }
 
 function Get-Choice {

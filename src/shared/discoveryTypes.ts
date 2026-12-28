@@ -4,6 +4,7 @@ import type { EnvironmentSummary } from './environments';
 import type { OrganizationEnvironment, OrganizationProjectPage } from './organizationProjects';
 import type { ProjectToolCatalogView, ProjectToolResult } from './projectTools';
 import type { OnboardingChecklist } from './onboarding';
+import type { OnboardingCheck } from './onboardingChecks';
 import type { InsightsStatus } from './insights';
 
 export type McpConnection = {
@@ -35,6 +36,7 @@ export type DiscoveryResultMap = {
   'mcp-tool-call': ProjectToolResult;
   'onboarding': OnboardingChecklist;
   'onboarding-step': OnboardingChecklist;
+  'onboarding-check': { checklist: OnboardingChecklist; check: OnboardingCheck | null };
   'onboarding-link': { url: string };
   'insights': InsightsStatus;
 };
