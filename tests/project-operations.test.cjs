@@ -7,10 +7,10 @@ const { createProjectOperations, validateDockerImage, validateDockerPlatform } =
 const { updateDevcontainerJsonc } = require('../dist/index.js');
 const { project, git } = require('./helpers.cjs');
 
-async function localProject(t) {
+async function localProject(t, folder = 'code-repositories') {
   const fixture = await project(t, 'python', false);
   const baseDir = await fs.realpath(fixture.base);
-  const root = path.join(baseDir, 'fixture-org', 'projects', 'example-repo-1');
+  const root = path.join(baseDir, 'fixture-org', folder, 'example-repo-1');
   await fs.mkdir(path.dirname(root), { recursive: true });
   await fs.rename(fixture.root, root);
   return { root, baseDir, organization: 'Fixture Org' };
@@ -129,6 +129,24 @@ test('local discovery maps UID suffixes without following symlink directories', 
   const result = await createProjectOperations({ host }).dispatch({ action: 'local-repositories', ...selection, repositories: [{ uid: 'repo-1', name: 'Example' }] });
   assert.equal(result.status, 'success'); assert.equal(result.data.items.length, 1);
   assert.deepEqual(result.data.items[0], { name: 'Example', path: selection.root, repositoryUid: 'repo-1', isGitRepository: true });
+});
+
+test('checkouts still in projects/ are listed after code-repositories/ and can be deleted', async t => {
+  const selection = await localProject(t, 'projects'), adapter = createProjectOperations({ host: createNodeHost() });
+  const organizationRoot = path.join(selection.baseDir, 'fixture-org', 'code-repositories'), current = path.join(organizationRoot, 'other-repo-2');
+  const list = () => adapter.dispatch({ action: 'local-repositories', ...selection, repositories: [{ uid: 'repo-1' }, { uid: 'repo-2' }] });
+  assert.deepEqual((await list()).data.items.map(item => item.path), [selection.root], 'with no code-repositories/ yet');
+  await fs.mkdir(current, { recursive: true });
+  const listed = await list();
+  assert.equal(listed.data.organizationRoot, organizationRoot);
+  assert.deepEqual(listed.data.items.map(item => item.path), [current, selection.root]);
+  const preview = await adapter.dispatch({ action: 'delete-local-preview', ...selection });
+  assert.equal(preview.status, 'success', JSON.stringify(preview));
+  const deleted = await adapter.dispatch({ action: 'delete-local', ...selection, confirmation: preview.data.confirmation });
+  assert.equal(deleted.status, 'success', JSON.stringify(deleted));
+  // projects/ linked to code-repositories/ is one folder, not two copies of each checkout.
+  await fs.rmdir(path.dirname(selection.root)); await fs.symlink(organizationRoot, path.dirname(selection.root), 'dir');
+  assert.deepEqual((await list()).data.items.map(item => item.path), [current]);
 });
 
 test('the repositories folder is read as the MainSequence CLI reads it, never against the working directory', async t => {
