@@ -3,7 +3,7 @@ import * as fs from 'fs/promises';
 import * as path from 'path';
 import * as crypto from 'crypto';
 import { ActionCapability, HostServices, ProcessSpec, ProjectAction, ProjectContext, SessionService, ToolingError } from './models';
-import { canonicalRepositoryDir, git, projectContext, readProjectEnv, repositoriesFolder, repositorySetupInfo } from './repositories';
+import { canonicalRepositoryDir, findLocalRepository, git, projectContext, readProjectEnv, repositoriesFolder, repositorySetupInfo } from './repositories';
 import { hasProjectCredentials, writeMachineEnv } from './envfile';
 import { repositorySshKeyIdentity, repositorySshKeyPaths, repositorySshKeyName } from './repositoryIdentity';
 import { resolveCodeRepositoryCli, buildCodeRepositoryCliInvocations } from './cli';
@@ -216,6 +216,9 @@ export async function setupRepository(host: HostServices, session: SessionServic
   const relative = path.relative(path.resolve(input.baseDir), destination);
   if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) throw new ToolingError('INVALID_REQUEST', 'The checkout must be inside its selected base folder.');
   const env = projectEnvironment({ backend: input.backend }, options.env);
+  // One checkout per repository, wherever an earlier setup put it.
+  const existing = options.destination ? undefined : await findLocalRepository(input.baseDir, orgSlug, repository.uid, repository.code_repository_name);
+  if (existing) throw new ToolingError('INVALID_REQUEST', `This repository is already set up in ${existing}. Select it with --path.`);
   // No replacement of existing folders. A failed clone is retained for inspection.
   if (await fs.lstat(destination).then(() => true).catch((error: any) => { if (error.code === 'ENOENT') return false; throw error; })) {
     throw new ToolingError('INVALID_REQUEST', 'The canonical checkout folder already exists. Select it with --path.');

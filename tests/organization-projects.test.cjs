@@ -177,7 +177,17 @@ test('a project lives in <org>/organization-projects/<project>-<uid>, beside the
   const container = path.dirname(first.data.root), parts = path.relative(f.baseDir, container).split(path.sep);
   assert.equal(parts.length, 3, container); assert.equal(parts[1], 'organization-projects'); assert.equal(parts[2], `ontology-${uid(1)}`);
   for (const repo of first.data.repositories) assert.ok(repo.path.startsWith(path.join(container, 'repositories') + path.sep), repo.path);
-  for (const repo of first.data.repositories) assert.equal(path.relative(f.baseDir, repo.sourcePath).split(path.sep)[1], 'projects', 'the repositories themselves stay in projects/');
+  for (const repo of first.data.repositories) assert.equal(path.relative(f.baseDir, repo.sourcePath).split(path.sep)[1], 'code-repositories', 'the repositories themselves are in code-repositories/');
+});
+test('project setup reuses repositories still in projects/', async t => {
+  const f = await fixture(t, true), first = await f.tooling.dispatch(f.input); assert.equal(first.status, 'success', JSON.stringify(first));
+  const current = path.dirname(first.data.repositories[0].sourcePath), earlier = path.join(path.dirname(current), 'projects');
+  await fs.rename(current, earlier);
+  const clones = f.calls.filter(c => c.args[0] === 'clone').length, again = await f.tooling.dispatch(f.input);
+  assert.equal(again.status, 'success', JSON.stringify(again));
+  assert.equal(f.calls.filter(c => c.args[0] === 'clone').length, clones, 'nothing is cloned again');
+  for (const repo of again.data.repositories) assert.equal(path.dirname(repo.sourcePath), earlier);
+  await assert.rejects(fs.lstat(current), { code: 'ENOENT' });
 });
 test('a workspace in an older backend-hash folder moves up once, keeping its checkouts, edits and instructions', async t => {
   const f = await fixture(t, true), first = await f.tooling.dispatch(f.input); assert.equal(first.status, 'success', JSON.stringify(first));

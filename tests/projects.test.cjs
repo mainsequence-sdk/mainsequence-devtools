@@ -194,7 +194,7 @@ test('process timeout is bounded and does not leak child output', async t => {
 });
 
 test('canonical repository layout rejects path traversal UIDs', () => {
-  assert.equal(canonicalRepositoryDir('/base', 'Fixture Org', 'uid-1', 'My Repo'), '/base/fixture-org/projects/my-repo-uid-1');
+  assert.equal(canonicalRepositoryDir('/base', 'Fixture Org', 'uid-1', 'My Repo'), '/base/fixture-org/code-repositories/my-repo-uid-1');
   for (const uid of ['../bad', '..', '.', 'a/b']) assert.throws(() => canonicalRepositoryDir('/base', 'org', uid, 'name'));
 });
 

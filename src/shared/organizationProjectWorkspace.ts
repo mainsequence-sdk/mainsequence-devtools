@@ -3,7 +3,7 @@ import * as path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { HostServices, SessionService, ToolingError } from './models';
 import { OrganizationProjectClient, projectUid } from './organizationProjects';
-import { canonicalRepositoryDir, projectContext, repositoriesFolder, repositorySetupInfo, safeSlug } from './repositories';
+import { canonicalRepositoryDir, findLocalRepository, projectContext, repositoriesFolder, repositorySetupInfo, safeSlug } from './repositories';
 import { ExecutionState, setupRepository, withProjectLock, projectEnvironment } from './projects';
 import { repositorySshKeyIdentity } from './repositoryIdentity';
 import { requireBackend } from './session';
@@ -179,14 +179,9 @@ export async function setupOrganizationProject(input: Input, options: Options): 
   const repositories: Checkout[] = [];
   for (const info of infos) {
     const branch = info.branch;
-    let sourcePath = canonicalRepositoryDir(base, org, info.repository.uid, info.repository.code_repository_name);
-    const sourceParent = path.dirname(sourcePath);
-    await ordinaryDirectory(sourceParent);
-    if (!await exists(sourcePath) && await exists(sourceParent)) {
-      const matches = (await fs.readdir(sourceParent)).filter(name => name.endsWith(`-${info.repository.uid}`));
-      if (matches.length > 1) throw new ToolingError('INVALID_REQUEST', 'Multiple local repositories match this repository UID. Resolve the duplicate folders first.');
-      if (matches.length === 1) sourcePath = path.join(sourceParent, matches[0]);
-    }
+    const canonical = canonicalRepositoryDir(base, org, info.repository.uid, info.repository.code_repository_name);
+    await ordinaryDirectory(path.dirname(canonical));
+    const sourcePath = await findLocalRepository(base, org, info.repository.uid, info.repository.code_repository_name) ?? canonical;
     const repositoryFolder = await namedDirectory(path.join(container, 'repositories'), info.repository.code_repository_name, info.repository.uid);
     const target = await namedDirectory(repositoryFolder, branch.repository_branch, branch.uid);
     for (const candidate of [sourcePath, target]) {
