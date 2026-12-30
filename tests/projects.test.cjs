@@ -219,7 +219,7 @@ test('build-docker-env runs the SDK command, which decides the image and writes 
   assert.deepEqual(JSON.parse(await fs.readFile(path.join(p.root, 'fixture-invocation.json'))).args, ['code-repository', 'build-docker-env', '--path', '.']);
   assert.equal(await exists(path.join(p.root, '.devcontainer', 'devcontainer.json')), true);
   // No image name, platform or Dockerfile is chosen here: the request has no such field.
-  assert.deepEqual(result.data, { root: p.root, projectType: 'python', dryRun: false });
+  assert.deepEqual(result.data, { root: await fs.realpath(p.root), projectType: 'python', dryRun: false });
 });
 
 test('build-docker-env and run-locally belong to the Python SDK only', async t => {
@@ -238,7 +238,7 @@ test('run-locally without a key lists what the SDK says can be started and start
   const tooling = createDevTools({ host: { ...createNodeHost(), async openTerminal() { opened++; } }, env: { ...process.env }, store: null });
   const result = await tooling.dispatch({ action: 'run-locally', root: p.root, backend: 'https://fixture.example' });
   assert.equal(result.status, 'success', JSON.stringify(result));
-  assert.deepEqual(result.data, { root: p.root, resources: [
+  assert.deepEqual(result.data, { root: await fs.realpath(p.root), resources: [
     { key: 'daily-prices', kind: 'job' }, { key: 'prices-api', kind: 'fastapi' },
     { key: 'desk agent', kind: 'harness_agent' }, { key: 'docs-site', kind: 'static_site' }] });
   assert.match(result.summary, /Nothing was started/);
@@ -270,13 +270,15 @@ test('run-locally with a key runs the SDK command in the host terminal, as argum
   const tooling = createDevTools({ host, env: { ...process.env }, store });
   const result = await tooling.dispatch({ action: 'run-locally', root: p.root, backend: fixture.backend, key: 'desk agent' });
   assert.equal(result.status, 'success', JSON.stringify(result));
-  assert.deepEqual(result.data, { root: p.root, key: 'desk agent', terminal: true });
+  // The action answers the folder's real path; a temporary folder can be a link.
+  const root = await fs.realpath(p.root);
+  assert.deepEqual(result.data, { root, key: 'desk agent', terminal: true });
   assert.match(result.summary, /started in a terminal\. Nothing was created or deployed/);
   assert.equal(opened.length, 1);
-  assert.equal(opened[0].root, p.root);
+  assert.equal(opened[0].root, root);
   assert.equal(opened[0].env.MAINSEQUENCE_ENDPOINT, fixture.backend);
   // One argument for the key, spaces and all: no shell text is built here.
-  assert.equal(opened[0].command.executable, path.join(p.root, '.venv', 'bin', 'mainsequence'));
+  assert.equal(opened[0].command.executable, path.join(root, '.venv', 'bin', 'mainsequence'));
   assert.deepEqual(opened[0].command.args, ['code-repository', 'run-locally', 'desk agent', '--path', '.']);
   // The person signs in first: a signed-out machine opens no terminal.
   const signedOut = await createDevTools({ host, env: { ...process.env }, store: memoryStore() }).dispatch({ action: 'run-locally', root: p.root, backend: fixture.backend, key: 'daily-prices' });
