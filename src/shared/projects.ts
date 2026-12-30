@@ -2,7 +2,7 @@
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import * as crypto from 'crypto';
-import { ActionCapability, HostServices, ProcessSpec, ProjectAction, ProjectContext, SessionService, SetupPlan, ToolingError } from './models';
+import { ActionCapability, HostServices, LocalRunResource, ProcessSpec, ProjectAction, ProjectContext, SessionService, SetupPlan, ToolingError } from './models';
 import { canonicalRepositoryDir, findLocalRepository, git, projectContext, readProjectEnv, repositoriesFolder, repositorySetupInfo } from './repositories';
 import { hasProjectCredentials, writeMachineEnv } from './envfile';
 import { repositorySshKeyIdentity, repositorySshKeyPaths, repositorySshKeyName } from './repositoryIdentity';
@@ -32,6 +32,11 @@ function commandArgs(context: ProjectContext, action: ProjectAction, dryRun?: bo
     case 'update-sdk': args = [python ? 'code-repository' : 'application', 'update-sdk', '--path', '.']; break;
     case 'update-agents': if (!python) return; args = ['code-repository', 'update', 'AGENTS.md', '--path', '.']; break;
     case 'install-skills': if (python) return; args = ['skills', 'install', '--path', '.']; break;
+    // The SDK pulls the image the platform runs the repository's code on, or builds it with the
+    // platform's recipe, and writes .devcontainer/devcontainer.json. Nothing of it is decided here.
+    case 'build-docker-env': if (!python) return; args = ['code-repository', 'build-docker-env', '--path', '.']; break;
+    // The listing. Starting one resource puts its key in place of --list (localRunArgs).
+    case 'run-locally': if (!python) return; args = ['code-repository', 'run-locally', '--list', '--path', '.']; break;
     default: return;
   }
   if (dryRun) {
@@ -39,6 +44,28 @@ function commandArgs(context: ProjectContext, action: ProjectAction, dryRun?: bo
     args.push('--dry-run');
   }
   return args;
+}
+const LOCAL_RUN_KINDS: readonly LocalRunResource['kind'][] = ['job', 'fastapi', 'harness_agent', 'static_site'];
+/** A key goes to the SDK as one process argument: it is never an option and holds no control character. */
+export function validateLocalRunKey(value: unknown): string {
+  if (typeof value !== 'string' || !value || value.length > 200 || value.startsWith('-') || /[\0-\x1f\x7f]/.test(value)) {
+    throw new ToolingError('INVALID_REQUEST', 'Choose one of the keys run-locally listed.');
+  }
+  return value;
+}
+const localRunArgs = (key: string): string[] => ['code-repository', 'run-locally', key, '--path', '.'];
+/** What `run-locally --list` prints: one `key<TAB>kind` line for each resource, and nothing else. */
+export function parseLocalRunList(output: string): LocalRunResource[] {
+  const unexpected = () => new ToolingError('PROCESS_FAILED', 'The SDK did not list what can be started in the expected form.');
+  const resources: LocalRunResource[] = [];
+  for (const line of output.split(/\r?\n/)) {
+    if (!line) continue;
+    const [key, kind, ...rest] = line.split('\t');
+    if (rest.length || !LOCAL_RUN_KINDS.includes(kind as LocalRunResource['kind'])) throw unexpected();
+    try { validateLocalRunKey(key); } catch { throw unexpected(); }
+    resources.push({ key, kind: kind as LocalRunResource['kind'] });
+  }
+  return resources;
 }
 /** SDK CLIs from before sync became a dependency refresh still advertise its commit and preview options. */
 function advertisesReleaseSync(help: string, python: boolean): boolean {
@@ -61,6 +88,9 @@ async function probe(host: HostServices, context: ProjectContext, action: Projec
     const required = context.projectType === 'python' ? 'mainsequence 9.0.5' : '@dev-mainsequence/command-center-sdk 0.5.13';
     return { action, state: 'unavailable', reason: `The installed SDK still has the retired release sync, which commits, tags and pushes. Run update-sdk: sync needs ${required} or later.` };
   }
+  if (action === 'run-locally' && !help.stdout.includes('--list')) {
+    return { action, state: 'unavailable', reason: 'The installed SDK cannot list what can be started. Run update-sdk.' };
+  }
   return { action, state: 'available' };
 }
 /** Scope inherited credentials to their explicit backend, then let the installed SDK read its store. */
@@ -80,7 +110,7 @@ export function projectEnvironment(context: Pick<ProjectContext, 'backend'>, inh
 }
 
 export async function projectCapabilities(host: HostServices, context: ProjectContext, env: NodeJS.ProcessEnv, signal?: AbortSignal, allowMcpSkills = false): Promise<ActionCapability[]> {
-  const actions: ProjectAction[] = ['sync', 'sdk-status', 'update-sdk', 'update-agents', 'install-skills', 'skills-sync', 'install', 'env-cleanup', 'open-folder', 'signed-terminal'];
+  const actions: ProjectAction[] = ['sync', 'sdk-status', 'update-sdk', 'update-agents', 'install-skills', 'skills-sync', 'install', 'env-cleanup', 'open-folder', 'signed-terminal', 'build-docker-env', 'run-locally'];
   if (!context.projectType) return actions.map(action => ({ action, state: 'unavailable', reason: 'Project type is ambiguous. Select --type.' }));
   const cli = await projectCli(context);
   const scoped = projectEnvironment(context, env);
@@ -129,7 +159,7 @@ async function withFileLock<T>(lock: string, work: () => Promise<T>): Promise<T>
   try { await handle.writeFile(JSON.stringify({ pid: process.pid, id: crypto.randomUUID() })); return await work(); }
   finally { await handle.close(); await fs.unlink(lock); }
 }
-export async function runProjectAction(host: HostServices, session: SessionService, context: ProjectContext, action: ProjectAction, options: { dryRun?: boolean; env: NodeJS.ProcessEnv; signal?: AbortSignal; state: ExecutionState; fetch?: typeof fetch; allowMcpSkills?: boolean; allowLegacyProjectCredentials?: boolean }): Promise<unknown> {
+export async function runProjectAction(host: HostServices, session: SessionService, context: ProjectContext, action: ProjectAction, options: { dryRun?: boolean; key?: string; env: NodeJS.ProcessEnv; signal?: AbortSignal; state: ExecutionState; fetch?: typeof fetch; allowMcpSkills?: boolean; allowLegacyProjectCredentials?: boolean }): Promise<unknown> {
   const env = projectEnvironment(context, options.env);
   if (action === 'skills-sync') {
     if (!options.allowMcpSkills) throw new ToolingError('UNSUPPORTED_ACTION', 'Backend-owned skills require MainSequence MCP. This runner does not invoke it.');
@@ -184,8 +214,22 @@ export async function runProjectAction(host: HostServices, session: SessionServi
   }
   // Old .env credentials would change the SDK's identity. Require explicit cleanup first.
   if (!options.allowLegacyProjectCredentials && hasProjectCredentials(await readProjectEnv(context.root))) throw new ToolingError('INVALID_REQUEST', 'The project .env contains retired credentials. Run env-cleanup before dispatching SDK commands.');
+  if (action === 'run-locally') {
+    if (options.key === undefined) {
+      // Nothing is started: the SDK asks the platform which resources of the workflow files can be.
+      const listed = await execute(host, { executable: cli.executable, args: [...cli.prefix, ...args], cwd: context.root, env, signal: options.signal, timeoutMs: 120_000 }, options.state, false);
+      return { root: context.root, resources: parseLocalRunList(listed) };
+    }
+    const key = validateLocalRunKey(options.key);
+    // A started API or site runs until the person stops it, so it belongs in a terminal of theirs.
+    if (!host.openTerminal) throw new ToolingError('UNSUPPORTED_ACTION', `This host has no terminal of its own. Run it in the repository's folder: mainsequence ${localRunArgs(key).slice(0, 3).join(' ')}`);
+    await session.status(context.backend, true);
+    await host.openTerminal({ root: context.root, env, command: { executable: cli.executable, args: [...cli.prefix, ...localRunArgs(key)] } });
+    return { root: context.root, key, terminal: true };
+  }
   host.progress?.(`Running ${action} with the project-installed ${context.projectType === 'python' ? 'Python' : 'Node'} SDK CLI.`);
-  const output = await execute(host, { executable: cli.executable, args: [...cli.prefix, ...args], cwd: context.root, env, signal: options.signal }, options.state, action !== 'sdk-status' && !options.dryRun);
+  // A first image can take long to pull or to build; every other command keeps the default limit.
+  const output = await execute(host, { executable: cli.executable, args: [...cli.prefix, ...args], cwd: context.root, env, signal: options.signal, ...(action === 'build-docker-env' ? { timeoutMs: 1_800_000 } : {}) }, options.state, action !== 'sdk-status' && !options.dryRun);
   if (action === 'sdk-status') {
     let report: any;
     try { report = JSON.parse(output); } catch { throw new ToolingError('PROCESS_FAILED', 'The SDK status command returned invalid JSON.'); }

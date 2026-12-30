@@ -15,6 +15,7 @@ ms-devtools mcp-catalog [--refresh] [--backend URL]
 ms-devtools status|resolve [--path ROOT] [--type python|vite_react] [--backend URL]
 ms-devtools sync [--path ROOT]
 ms-devtools sdk-status|update-sdk|update-agents|install-skills|install|env-cleanup [--path ROOT]
+ms-devtools build-docker-env|run-locally [--path ROOT]
 ms-devtools setup|setup-plan --uid UID --branch BRANCH --base-dir DIR [--install] [--backend URL]
 ms-devtools insights [on|off] [--path ROOT]
 
@@ -25,6 +26,10 @@ Project commands also accept --type and --backend. update-sdk and install-skills
 All commands accept --json. No command accepts credentials as arguments.
 skills-sync requires MainSequence MCP and reports unsupported.
 open-folder and signed-terminal require a host with those native capabilities.
+build-docker-env gets the image the platform runs the repository's code on, with the project SDK:
+it pulls it from your cloud's registry or builds it with the platform's recipe, and writes
+.devcontainer/devcontainer.json. run-locally lists the resources of the workflow files that can be
+started on this computer; start one with: mainsequence code-repository run-locally KEY
 In Codex desktop, type /ms, select the ms slash-menu entry, then append COMMAND ... .
 The trusted plugin hook executes the selected command before inference.
 mcp-catalog lists the saved connections' tools as hosts register them (ms_<tool>_<hash>) from the

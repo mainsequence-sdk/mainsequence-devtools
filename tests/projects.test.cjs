@@ -207,3 +207,88 @@ test('MCP skills capability follows the explicit host opt-in while the default s
     assert.equal(capability.state, enabled ? 'available' : 'unsupported');
   }
 });
+
+test('build-docker-env runs the SDK command, which decides the image and writes the devcontainer file', async t => {
+  const p = await project(t);
+  const tooling = createDevTools({ host: createNodeHost(), env: { ...process.env, MAINSEQUENCE_ENDPOINT: 'https://fixture.example' }, store: null });
+  const status = await tooling.dispatch({ action: 'status', root: p.root, backend: 'https://fixture.example' });
+  assert.equal(status.data.capabilities.find(item => item.action === 'build-docker-env').state, 'available');
+  const result = await tooling.dispatch({ action: 'build-docker-env', root: p.root, backend: 'https://fixture.example' });
+  assert.equal(result.status, 'success', JSON.stringify(result));
+  assert.match(result.summary, /The image the platform runs this repository on is on this computer/);
+  assert.deepEqual(JSON.parse(await fs.readFile(path.join(p.root, 'fixture-invocation.json'))).args, ['code-repository', 'build-docker-env', '--path', '.']);
+  assert.equal(await exists(path.join(p.root, '.devcontainer', 'devcontainer.json')), true);
+  // No image name, platform or Dockerfile is chosen here: the request has no such field.
+  assert.deepEqual(result.data, { root: p.root, projectType: 'python', dryRun: false });
+});
+
+test('build-docker-env and run-locally belong to the Python SDK only', async t => {
+  const p = await project(t, 'vite_react');
+  const tooling = createDevTools({ host: createNodeHost(), env: { ...process.env }, store: null });
+  const status = await tooling.dispatch({ action: 'status', root: p.root, backend: 'https://fixture.example' });
+  for (const action of ['build-docker-env', 'run-locally']) {
+    assert.equal(status.data.capabilities.find(item => item.action === action).state, 'unsupported');
+    assert.equal((await tooling.dispatch({ action, root: p.root, backend: 'https://fixture.example' })).error.code, 'UNSUPPORTED_ACTION');
+  }
+});
+
+test('run-locally without a key lists what the SDK says can be started and starts nothing', async t => {
+  const p = await project(t);
+  let opened = 0;
+  const tooling = createDevTools({ host: { ...createNodeHost(), async openTerminal() { opened++; } }, env: { ...process.env }, store: null });
+  const result = await tooling.dispatch({ action: 'run-locally', root: p.root, backend: 'https://fixture.example' });
+  assert.equal(result.status, 'success', JSON.stringify(result));
+  assert.deepEqual(result.data, { root: p.root, resources: [
+    { key: 'daily-prices', kind: 'job' }, { key: 'prices-api', kind: 'fastapi' },
+    { key: 'desk agent', kind: 'harness_agent' }, { key: 'docs-site', kind: 'static_site' }] });
+  assert.match(result.summary, /Nothing was started/);
+  assert.deepEqual(JSON.parse(await fs.readFile(path.join(p.root, 'fixture-invocation.json'))).args, ['code-repository', 'run-locally', '--list', '--path', '.']);
+  assert.equal(opened, 0); assert.equal(result.effects, undefined);
+});
+
+test('run-locally refuses a listing that is not key and kind lines, and an SDK that cannot list', async t => {
+  const p = await project(t);
+  for (const listing of ['a line of prose\n', 'key\tunknown_kind\n', '--option\tjob\n', 'key\tjob\textra\n']) {
+    const result = await createDevTools({ host: createNodeHost(), env: { ...process.env, FIXTURE_LIST: listing }, store: null }).dispatch({ action: 'run-locally', root: p.root, backend: 'https://fixture.example' });
+    assert.equal(result.error.code, 'PROCESS_FAILED', listing); assert.equal(result.effects, undefined);
+  }
+  const empty = await createDevTools({ host: createNodeHost(), env: { ...process.env, FIXTURE_LIST: '' }, store: null }).dispatch({ action: 'run-locally', root: p.root, backend: 'https://fixture.example' });
+  assert.deepEqual(empty.data.resources, []);
+  const old = createDevTools({ host: createNodeHost(), env: { ...process.env, FIXTURE_NO_LIST: '1' }, store: null });
+  const status = await old.dispatch({ action: 'status', root: p.root, backend: 'https://fixture.example' });
+  assert.match(status.data.capabilities.find(item => item.action === 'run-locally').reason, /cannot list what can be started\. Run update-sdk/);
+  assert.equal((await old.dispatch({ action: 'run-locally', root: p.root, backend: 'https://fixture.example' })).error.code, 'MISSING_PREREQUISITE');
+});
+
+test('run-locally with a key runs the SDK command in the host terminal, as arguments and for a signed-in person', async t => {
+  const p = await project(t);
+  const fixture = await fixtureBackend(t);
+  const store = memoryStore();
+  saveSession(store, fixture.backend, { username: 'shared', access: 'fixture-access-1', refresh: 'r' });
+  const opened = [];
+  const host = { ...createNodeHost(), async openTerminal(spec) { opened.push(spec); } };
+  const tooling = createDevTools({ host, env: { ...process.env }, store });
+  const result = await tooling.dispatch({ action: 'run-locally', root: p.root, backend: fixture.backend, key: 'desk agent' });
+  assert.equal(result.status, 'success', JSON.stringify(result));
+  assert.deepEqual(result.data, { root: p.root, key: 'desk agent', terminal: true });
+  assert.match(result.summary, /started in a terminal\. Nothing was created or deployed/);
+  assert.equal(opened.length, 1);
+  assert.equal(opened[0].root, p.root);
+  assert.equal(opened[0].env.MAINSEQUENCE_ENDPOINT, fixture.backend);
+  // One argument for the key, spaces and all: no shell text is built here.
+  assert.equal(opened[0].command.executable, path.join(p.root, '.venv', 'bin', 'mainsequence'));
+  assert.deepEqual(opened[0].command.args, ['code-repository', 'run-locally', 'desk agent', '--path', '.']);
+  // The person signs in first: a signed-out machine opens no terminal.
+  const signedOut = await createDevTools({ host, env: { ...process.env }, store: memoryStore() }).dispatch({ action: 'run-locally', root: p.root, backend: fixture.backend, key: 'daily-prices' });
+  assert.equal(signedOut.status, 'failure'); assert.equal(opened.length, 1);
+});
+
+test('run-locally with a key names the command where the host has no terminal, and refuses a key that is an option', async t => {
+  const p = await project(t);
+  const tooling = createDevTools({ host: createNodeHost(), env: { ...process.env }, store: null });
+  const result = await tooling.dispatch({ action: 'run-locally', root: p.root, backend: 'https://fixture.example', key: 'daily-prices' });
+  assert.equal(result.error.code, 'UNSUPPORTED_ACTION');
+  assert.match(result.error.message, /mainsequence code-repository run-locally daily-prices/);
+  for (const key of ['--no-sign-in', '', 'a\nb', 7]) assert.equal((await tooling.dispatch({ action: 'run-locally', root: p.root, backend: 'https://fixture.example', key })).error.code, 'INVALID_REQUEST', String(key));
+  assert.equal((await tooling.dispatch({ action: 'sync', root: p.root, backend: 'https://fixture.example', key: 'daily-prices' })).error.code, 'INVALID_REQUEST');
+});

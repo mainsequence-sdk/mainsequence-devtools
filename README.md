@@ -111,6 +111,8 @@ identity. Ambiguous Python/frontend projects require `--type python` or `--type 
 | `env-cleanup` | Remove legacy project credentials and keep the endpoint and unrelated settings; refuse tracked or symlink `.env` files. |
 | `skills-sync` | Reports unsupported: backend-owned skills require MainSequence MCP. |
 | `open-folder`, `signed-terminal` | Host capabilities exposed by the library; the terminal runner reports them as unsupported. |
+| `build-docker-env` | Python SDK's `code-repository build-docker-env`: gets the image the platform runs the repository's code on, by pulling it from the registry of the Organization's cloud or by building it with the platform's recipe, and writes `.devcontainer/devcontainer.json`. Needs Docker and a project SDK that has the command. Nothing about the image is decided in this package. |
+| `run-locally` | Without `key`: the Python SDK's `code-repository run-locally --list`, read into `resources` (`key` and `kind`: `job`, `fastapi`, `harness_agent` or `static_site`); nothing is started. With `key`: the host's terminal runs `code-repository run-locally KEY`, which starts that resource the way the platform would, or builds and serves a static site. A host without a terminal reports unsupported and names the command. |
 
 Python dispatch uses `.venv/bin/mainsequence` (`Scripts/mainsequence.exe` on Windows).
 Node dispatch executes the project's installed
@@ -311,7 +313,7 @@ blocks to Messages API blocks and spawns one worker per action.
 - [Organization projects](docs/organization-projects.md): environment-scoped project
   listing and repeatable local workspace setup.
 - [Shared project operations](docs/shared-project-operations.md): local repository
-  discovery, deletion, Docker builds and devcontainer edits for host adapters.
+  discovery and deletion for host adapters.
 - [Workspace defaults and environments](docs/workspace-environments.md): backend and
   repositories-folder resolution and environment-scoped MCP actions.
 - [Shared desktop transport](docs/shared-desktop-transport.md): the per-user worker that
