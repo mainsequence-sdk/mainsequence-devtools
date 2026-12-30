@@ -73,7 +73,7 @@ const tools = createDevTools({host,store:null,env:{...process.env,MAINSEQUENCE_E
   assert.equal(result.result.data.root, path.join(base, 'fixture-org', 'code-repositories', 'shared-repo-1'));
   assert.equal(result.plannedNothing, true, 'the plan changes nothing');
   assert.deepEqual(result.plan.data, { title: 'Set up Shared locally', folder: result.result.data.root, facts: [
-    { label: 'Branch', value: 'main' }, { label: 'Folder', value: result.result.data.root, note: 'New clone' }, { label: 'Dependencies', value: 'Installed after cloning' }] });
+    { label: 'Folder', value: result.result.data.root }, { label: 'Branch', value: 'main' }, { label: 'Dependencies', value: 'Installed after cloning' }] });
   assert.equal(result.planAgain.summary, result.second.summary, 'what refuses the setup is said before the person confirms');
   assert.equal(result.planAgain.effects, undefined);
   assert.equal(result.second.error.code, 'INVALID_REQUEST');

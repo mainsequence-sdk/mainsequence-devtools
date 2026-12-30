@@ -120,22 +120,22 @@ test('local setup reuses one project workspace with independent attached branche
 });
 /** Every file and folder under a directory, to show that something changed nothing. */
 const tree = async root => (await fs.readdir(root, { recursive: true }).catch(() => [])).filter(name => !/\.git\//.test(name)).sort();
-test('the project plan names every folder by its full path, as setup then uses it, and changes nothing', async t => {
+test('the project plan names the full path of the folder setup then uses, and changes nothing', async t => {
   const f = await fixture(t), ask = () => f.tooling.dispatch({ ...f.input, action: 'organization-project-setup-plan' });
   const before = await tree(f.baseDir), plan = await ask();
   assert.equal(plan.status, 'success', JSON.stringify(plan));
   assert.deepEqual(await tree(f.baseDir), before); assert.equal(f.calls.filter(call => ['clone', 'fetch', 'switch'].includes(call.args[0])).length, 0);
   const done = await f.tooling.dispatch(f.input); assert.equal(done.status, 'success', JSON.stringify(done));
-  const { root, repositories, name } = done.data, checkout = (note, rows = repositories) => rows.map(row => ({ label: `${row.name} · ${row.branch}`, value: row.path, note }));
-  assert.ok(path.isAbsolute(root) && repositories.every(row => path.isAbsolute(row.path) && path.isAbsolute(row.sourcePath)));
-  assert.deepEqual(plan.data, { title: `Set up ${name} locally`, folder: root, note: 'Your changes in existing folders are kept.', facts: [
-    { label: 'Workspace', value: root, note: 'New folder' }, ...checkout('New clone'), { label: `${repositories[0].name} · shared copy`, value: repositories[0].sourcePath, note: 'New clone' }] });
+  const { root, repositories, name } = done.data, container = path.dirname(root), lines = repositories.map(row => `${row.name} · ${row.branch}`);
+  assert.ok(path.isAbsolute(container) && repositories.every(row => row.path.startsWith(container + path.sep)), 'everything is in the one folder shown');
+  assert.deepEqual(plan.data, { title: `Set up ${name} locally`, folder: container, facts: [{ label: 'Folder', value: container }, { label: 'Repositories', value: lines.join('\n') },
+    { label: 'A shared copy of each repository goes in', value: path.dirname(repositories[0].sourcePath) }] });
   // Set up already: the same folders, none of them new, and no shared copy left to make.
   const again = await ask();
-  assert.deepEqual(again.data.facts, [{ label: 'Workspace', value: root, note: 'Already on this computer' }, ...checkout('Already on this computer')]);
+  assert.deepEqual(again.data.facts, [{ label: 'Folder', value: container }, { label: 'Repositories', value: lines.join('\n') }]); assert.equal(again.data.note, 'Your changes in existing folders are kept.');
   // A checkout on another branch is said to switch; with edits, the plan refuses as the setup would.
   const target = repositories[0].path; f.git(target, ['switch', '-c', 'work']);
-  assert.equal((await ask()).data.facts[1].note, `Already on this computer, switches to ${repositories[0].branch}`);
+  assert.equal((await ask()).data.facts[1].value.split('\n')[0], `${lines[0]} (switches to this branch)`);
   await fs.writeFile(path.join(target, 'notes.txt'), 'keep me');
   const refused = await ask(); assert.equal(refused.status, 'failure'); assert.match(refused.summary, /Commit or stash/); assert.equal(refused.effects, undefined);
   assert.equal(f.git(target, ['branch', '--show-current']), 'work');
@@ -220,8 +220,7 @@ test('a workspace in an older backend-hash folder moves up once, keeping its che
   const rewrite = value => value.split(container).join(old);
   for (const file of [path.join(old, '.mainsequence-project.json'), path.join(old, 'Ontology', '.mainsequence-project.json')]) await fs.writeFile(file, rewrite(await fs.readFile(file, 'utf8')));
   const plan = await f.tooling.dispatch({ ...f.input, action: 'organization-project-setup-plan' });
-  assert.equal(plan.data.folder, first.data.root, JSON.stringify(plan)); assert.match(plan.data.note, /This project moves here from /); assert.ok(plan.data.note.includes(old));
-  assert.deepEqual(plan.data.facts.slice(1).map(fact => fact.value), first.data.repositories.map(row => row.path));
+  assert.equal(plan.data.folder, path.dirname(first.data.root), JSON.stringify(plan)); assert.match(plan.data.note, /This project moves here from /); assert.ok(plan.data.note.includes(old));
   await fs.access(old);
   await fs.writeFile(path.join(old, 'Ontology', 'AGENTS.md'), 'Keep my instructions');
   await fs.writeFile(path.join(old, 'repositories', path.relative(path.join(container, 'repositories'), w.repositories[0].path), 'notes.txt'), 'keep my edit');

@@ -29,10 +29,10 @@ URLs without credentials are opened.
 ## Local workspace
 
 Before the person confirms, `organization-project-setup-plan` takes the same input and
-answers with a `SetupPlan`: a `title`, the `folder` to open, `facts` (`label`, `value`,
-`note`) and a `note`. The facts name every folder setup will use by its **full path** and
-say whether it is there already: the workspace, each assigned branch's checkout and any
-shared copy still to be cloned. It runs the checks setup runs, so what would refuse the
+answers with a `SetupPlan`: a `title`, the `folder` everything goes into, `facts` (`label`
+and `value`) and an optional `note`. The facts are few on purpose: the project's folder by
+its **full path**, the repositories and branches that go in it, and the folder of the shared
+copies when some are still to be cloned. It runs the checks setup runs, so what would refuse the
 setup is said before the confirmation, and it changes nothing. `setup-plan` does the same
 for one repository, with the input of `setup`. Hosts show the plan as it is, so the same
 setup reads the same in each of them; they do not build paths or wording of their own.

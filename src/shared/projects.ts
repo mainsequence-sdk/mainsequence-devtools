@@ -231,9 +231,9 @@ export async function repositorySetupPlan(session: SessionService, request: Setu
   const { input, repository, destination } = await planRepository(session, request);
   const name = repository.code_repository_name;
   return { title: `Set up ${name} locally`, folder: destination, facts: [
+    { label: 'Folder', value: destination },
     { label: 'Branch', value: input.branch },
-    { label: 'Folder', value: destination, note: 'New clone' },
-    { label: 'Dependencies', value: input.install ? 'Installed after cloning' : 'Not installed' },
+    ...(input.install ? [{ label: 'Dependencies', value: 'Installed after cloning' }] : []),
   ] };
 }
 export async function setupRepository(host: HostServices, session: SessionService, request: SetupRequest, options: { env: NodeJS.ProcessEnv; signal?: AbortSignal; state: ExecutionState; destination?: string; reference?: string }): Promise<unknown> {
@@ -273,7 +273,7 @@ export async function setupRepository(host: HostServices, session: SessionServic
       await session.request(input.backend, 'POST', `/api/v1/code-repositories/${encodeURIComponent(repository.uid)}/add-deploy-key/`, { key_title: repositorySshKeyName(cloneUrl), public_key: key });
       await execute(host, { executable: 'git', args: ['ls-remote', '--exit-code', cloneUrl, 'HEAD'], cwd: path.resolve(input.baseDir), env, signal: options.signal, timeoutMs: 15_000 }, options.state, false);
     }
-    host.progress?.('Cloning the registered repository branch into its canonical folder.');
+    host.progress?.(`Cloning ${repository.code_repository_name}.`);
     await execute(host, { executable: 'git', args: ['clone', ...(options.reference ? ['--reference-if-able', options.reference, '--dissociate'] : []), '--branch', input.branch, '--single-branch', '--', cloneUrl, destination], cwd: baseReal, env, signal: options.signal }, options.state, true);
     const context = await projectContext(host, destination, input.backend, type, env, options.signal);
     if (context.repositoryIdentity !== repositorySshKeyIdentity(cloneUrl).identity || context.branch !== input.branch) throw new ToolingError('INVALID_GIT_CONTEXT', 'The cloned identity or branch does not match the selected repository.');

@@ -33,10 +33,10 @@ export type ActionRequest = McpRequest | AgentRequest | OrganizationProjectReque
  */
 export type SetupPlan = {
   title: string;
-  /** The full path of the folder to open afterwards: the clone, or the project's workspace. */
+  /** The full path of the folder everything goes into. */
   folder: string;
-  /** A folder's `value` is always its full path; its `note` says whether it is there already. */
-  facts: { label: string; value: string; note?: string }[];
+  /** Few and short: the folder first, always by its full path. A `value` with several lines is a list. */
+  facts: { label: string; value: string }[];
   note?: string;
 };
 

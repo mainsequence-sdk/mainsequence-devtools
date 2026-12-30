@@ -206,25 +206,28 @@ async function inspectProject(input: Input, options: Options, adopt: boolean) {
   return { backend, environmentUid, uid, env, host, base, project, container, here, root, manifestPath, prior, repositories, run };
 }
 
-/** `organization-project-setup-plan`: every folder setup will use, by its full path, and whether it is there already. Reads only. */
+/**
+ * `organization-project-setup-plan`: where setup puts the project, by its full path, and what goes there. Reads only.
+ * It names the project's one folder rather than every checkout inside it, and the only folder outside it that setup fills.
+ */
 export async function organizationProjectSetupPlan(input: Input, options: Options): Promise<SetupPlan> {
-  const { project, container, here, root, prior, repositories, run } = await inspectProject(input, options, false);
-  const final = (folder: string) => path.join(container, path.relative(here, folder));
-  const facts: SetupPlan['facts'] = [{ label: 'Workspace', value: final(root), note: prior ? 'Already on this computer' : 'New folder' }];
-  const shared = new Set<string>();
+  const { project, container, here, prior, repositories, run } = await inspectProject(input, options, false);
+  const lines: string[] = [];
   for (const row of repositories) {
     const there = await exists(row.path);
     const switches = there && await run(row.path, ['symbolic-ref', '--short', 'HEAD']) !== row.branch;
-    facts.push({ label: `${row.name} · ${row.branch}`, value: final(row.path), note: switches ? `Already on this computer, switches to ${row.branch}` : there ? 'Already on this computer' : 'New clone' });
+    lines.push(`${row.name} · ${row.branch}${switches ? ' (switches to this branch)' : prior && !there ? ' (new)' : ''}`);
   }
+  const facts: SetupPlan['facts'] = [{ label: 'Folder', value: container }, { label: 'Repositories', value: lines.join('\n') }];
   // Setup also keeps one ordinary copy of each repository, which the project's own clones start from.
-  for (const row of repositories) {
-    if (shared.has(row.sourcePath) || await exists(row.sourcePath)) continue;
-    shared.add(row.sourcePath);
-    facts.push({ label: `${row.name} · shared copy`, value: row.sourcePath, note: 'New clone' });
+  const missing = new Map<string, string>();
+  for (const row of repositories) if (!await exists(row.sourcePath)) missing.set(row.sourcePath, row.name);
+  if (missing.size) {
+    const all = missing.size === new Set(repositories.map(row => row.sourcePath)).size;
+    facts.push({ label: `A shared copy of ${all ? 'each repository' : [...missing.values()].join(', ')} goes in`, value: path.dirname([...missing.keys()][0]) });
   }
-  return { title: `Set up ${project.name} locally`, folder: final(root), facts,
-    note: here === container ? 'Your changes in existing folders are kept.' : `Your changes in existing folders are kept. This project moves here from ${here}.` };
+  const notes = [prior && 'Your changes in existing folders are kept.', here !== container && `This project moves here from ${here}.`].filter(Boolean);
+  return { title: `Set up ${project.name} locally`, folder: container, facts, ...(notes.length ? { note: notes.join(' ') } : {}) };
 }
 
 /** Stable, independent branch checkouts. No reset, stash, force checkout, deletion or automatic pull. */
