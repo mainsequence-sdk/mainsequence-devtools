@@ -2,7 +2,7 @@
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import * as crypto from 'crypto';
-import { ActionCapability, HostServices, ProcessSpec, ProjectAction, ProjectContext, SessionService, ToolingError } from './models';
+import { ActionCapability, HostServices, ProcessSpec, ProjectAction, ProjectContext, SessionService, SetupPlan, ToolingError } from './models';
 import { canonicalRepositoryDir, findLocalRepository, git, projectContext, readProjectEnv, repositoriesFolder, repositorySetupInfo } from './repositories';
 import { hasProjectCredentials, writeMachineEnv } from './envfile';
 import { repositorySshKeyIdentity, repositorySshKeyPaths, repositorySshKeyName } from './repositoryIdentity';
@@ -205,7 +205,9 @@ function quoteSshPath(value: string): string {
   }
   return "'" + value.replace(/'/g, "'\\''") + "'";
 }
-export async function setupRepository(host: HostServices, session: SessionService, request: { backend: string; repositoryUid: string; branch: string; baseDir: string; install?: boolean }, options: { env: NodeJS.ProcessEnv; signal?: AbortSignal; state: ExecutionState; destination?: string; reference?: string }): Promise<unknown> {
+type SetupRequest = { backend: string; repositoryUid: string; branch: string; baseDir: string; install?: boolean };
+/** What setup will do, decided before it changes anything. `setup-plan` shows this and `setup` carries it out, so both name one folder. */
+async function planRepository(session: SessionService, request: SetupRequest, options: { destination?: string } = {}) {
   const input = { ...request, baseDir: repositoriesFolder(request.baseDir) };
   const { repository, binding, orgSlug } = await repositorySetupInfo(session, input.backend, input.repositoryUid, input.branch);
   const type = repository.code_repository_type;
@@ -215,7 +217,6 @@ export async function setupRepository(host: HostServices, session: SessionServic
   const destination = options.destination ? path.resolve(options.destination) : canonicalRepositoryDir(input.baseDir, orgSlug, repository.uid, repository.code_repository_name);
   const relative = path.relative(path.resolve(input.baseDir), destination);
   if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) throw new ToolingError('INVALID_REQUEST', 'The checkout must be inside its selected base folder.');
-  const env = projectEnvironment({ backend: input.backend }, options.env);
   // One checkout per repository, wherever an earlier setup put it.
   const existing = options.destination ? undefined : await findLocalRepository(input.baseDir, orgSlug, repository.uid, repository.code_repository_name);
   if (existing) throw new ToolingError('INVALID_REQUEST', `This repository is already set up in ${existing}. Select it with --path.`);
@@ -223,6 +224,21 @@ export async function setupRepository(host: HostServices, session: SessionServic
   if (await fs.lstat(destination).then(() => true).catch((error: any) => { if (error.code === 'ENOENT') return false; throw error; })) {
     throw new ToolingError('INVALID_REQUEST', 'The canonical checkout folder already exists. Select it with --path.');
   }
+  return { input, repository, type, cloneUrl, destination } as const;
+}
+/** `setup-plan`: what `setup` would do with the same request. Reads only; every folder is its full path. */
+export async function repositorySetupPlan(session: SessionService, request: SetupRequest): Promise<SetupPlan> {
+  const { input, repository, destination } = await planRepository(session, request);
+  const name = repository.code_repository_name;
+  return { title: `Set up ${name} locally`, folder: destination, facts: [
+    { label: 'Folder', value: destination },
+    { label: 'Branch', value: input.branch },
+    ...(input.install ? [{ label: 'Dependencies', value: 'Installed after cloning' }] : []),
+  ] };
+}
+export async function setupRepository(host: HostServices, session: SessionService, request: SetupRequest, options: { env: NodeJS.ProcessEnv; signal?: AbortSignal; state: ExecutionState; destination?: string; reference?: string }): Promise<unknown> {
+  const { input, repository, type, cloneUrl, destination } = await planRepository(session, request, options);
+  const env = projectEnvironment({ backend: input.backend }, options.env);
   options.signal?.throwIfAborted();
   options.state.mutationStarted = true;
   await fs.mkdir(path.resolve(input.baseDir), { recursive: true });
@@ -257,7 +273,7 @@ export async function setupRepository(host: HostServices, session: SessionServic
       await session.request(input.backend, 'POST', `/api/v1/code-repositories/${encodeURIComponent(repository.uid)}/add-deploy-key/`, { key_title: repositorySshKeyName(cloneUrl), public_key: key });
       await execute(host, { executable: 'git', args: ['ls-remote', '--exit-code', cloneUrl, 'HEAD'], cwd: path.resolve(input.baseDir), env, signal: options.signal, timeoutMs: 15_000 }, options.state, false);
     }
-    host.progress?.('Cloning the registered repository branch into its canonical folder.');
+    host.progress?.(`Cloning ${repository.code_repository_name}.`);
     await execute(host, { executable: 'git', args: ['clone', ...(options.reference ? ['--reference-if-able', options.reference, '--dissociate'] : []), '--branch', input.branch, '--single-branch', '--', cloneUrl, destination], cwd: baseReal, env, signal: options.signal }, options.state, true);
     const context = await projectContext(host, destination, input.backend, type, env, options.signal);
     if (context.repositoryIdentity !== repositorySshKeyIdentity(cloneUrl).identity || context.branch !== input.branch) throw new ToolingError('INVALID_GIT_CONTEXT', 'The cloned identity or branch does not match the selected repository.');

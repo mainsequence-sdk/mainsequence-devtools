@@ -42,6 +42,9 @@ const fetchImpl = async (url, options) => {
 const tools = createDevTools({host,store:null,env:{...process.env,MAINSEQUENCE_ENDPOINT:'https://fixture.example',MAINSEQUENCE_ACCESS_TOKEN:'fixture-process-access'},fetch:fetchImpl});
 (async()=>{
   const request = {action:'setup',backend:'https://fixture.example',repositoryUid:'repo-1',branch:'main',baseDir:${JSON.stringify(base)}};
+  // The plan names the folder setup then uses, and leaves no folder, key or request that changes anything.
+  const plan = await tools.dispatch({...request, action:'setup-plan', install:true});
+  const plannedNothing = !await fs.stat(request.baseDir).catch(() => null) && !await fs.stat(path.join(require('node:os').homedir(), '.ssh')).catch(() => null) && checks === 0 && calls.every(call => call.method === 'GET');
   const parent = path.join(request.baseDir, 'fixture-org', 'code-repositories');
   await fs.mkdir(parent, {recursive:true});
   const lock = path.join(parent, '.shared-repo-1.mainsequence-devtools.lock');
@@ -50,6 +53,7 @@ const tools = createDevTools({host,store:null,env:{...process.env,MAINSEQUENCE_E
   await fs.unlink(lock);
   const result=await tools.dispatch(request);
   const second=await tools.dispatch(request);
+  const planAgain=await tools.dispatch({...request, action:'setup-plan'});
   // A checkout an earlier setup left in projects/ is reported, never cloned a second time.
   const earlierBase = request.baseDir + ' earlier', earlier = path.join(earlierBase, 'fixture-org', 'projects', 'old-name-repo-1');
   await fs.mkdir(path.join(earlier, '.git'), {recursive:true});
@@ -57,7 +61,7 @@ const tools = createDevTools({host,store:null,env:{...process.env,MAINSEQUENCE_E
   const untouched=await fs.readdir(path.join(earlierBase, 'fixture-org'));
   // A bare folder name is a folder in the home directory, as the MainSequence CLI reads it; never the working directory.
   const homed=await tools.dispatch({...request, baseDir:'repositories in home'});
-  console.log(JSON.stringify({result,second,earlier,reused,untouched,busy,homed,calls,checks}));
+  console.log(JSON.stringify({plan,plannedNothing,planAgain,result,second,earlier,reused,untouched,busy,homed,calls,checks}));
 })();
 `;
   const env = { ...process.env, HOME: home, USERPROFILE: home };
@@ -67,6 +71,11 @@ const tools = createDevTools({host,store:null,env:{...process.env,MAINSEQUENCE_E
   const result = JSON.parse(execution.stdout);
   assert.equal(result.result.status, 'success', execution.stdout);
   assert.equal(result.result.data.root, path.join(base, 'fixture-org', 'code-repositories', 'shared-repo-1'));
+  assert.equal(result.plannedNothing, true, 'the plan changes nothing');
+  assert.deepEqual(result.plan.data, { title: 'Set up Shared locally', folder: result.result.data.root, facts: [
+    { label: 'Folder', value: result.result.data.root }, { label: 'Branch', value: 'main' }, { label: 'Dependencies', value: 'Installed after cloning' }] });
+  assert.equal(result.planAgain.summary, result.second.summary, 'what refuses the setup is said before the person confirms');
+  assert.equal(result.planAgain.effects, undefined);
   assert.equal(result.second.error.code, 'INVALID_REQUEST');
   assert.ok(result.second.error.message.includes(result.result.data.root), result.second.error.message);
   assert.equal(result.reused.error.code, 'INVALID_REQUEST');

@@ -1,7 +1,7 @@
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { HostServices, SessionService, ToolingError } from './models';
+import { HostServices, SessionService, SetupPlan, ToolingError } from './models';
 import { OrganizationProjectClient, projectUid } from './organizationProjects';
 import { canonicalRepositoryDir, findLocalRepository, projectContext, repositoriesFolder, repositorySetupInfo, safeSlug } from './repositories';
 import { ExecutionState, setupRepository, withProjectLock, projectEnvironment } from './projects';
@@ -86,6 +86,23 @@ async function namedDirectory(parent: string, name: string, uid: string): Promis
   return path.join(parent, names[0] || `${safeSlug(name)}-${uid}`);
 }
 
+/** The project's container in the older layout described below, when it is still there. */
+async function hashedContainer(projectsRoot: string, container: string, uid: string): Promise<string | undefined> {
+  if (await exists(container) || !await exists(projectsRoot)) return undefined;
+  const found: string[] = [];
+  for (const entry of await fs.readdir(projectsRoot)) {
+    if (!/^[0-9a-f]{16}$/.test(entry)) continue;
+    const parent = path.join(projectsRoot, entry), stat = await fs.lstat(parent);
+    if (!stat.isDirectory() || stat.isSymbolicLink()) continue;
+    for (const name of await fs.readdir(parent)) if (name === uid || name.endsWith(`-${uid}`)) found.push(path.join(parent, name));
+  }
+  if (!found.length) return undefined;
+  if (found.length > 1) throw new ToolingError('INVALID_REQUEST', `Multiple workspace folders match ${uid}. Resolve the duplicate folders first.`);
+  const from = found[0];
+  await ordinaryDirectory(from);
+  if (!await exists(path.join(from, '.mainsequence-project.json'))) throw new ToolingError('INVALID_REQUEST', `${from} has no project manifest. Move or remove it before setting up this project.`);
+  return from;
+}
 /**
  * Earlier versions kept each project one level deeper, in a folder named after a hash of the backend address:
  * `organization-projects/<16 hex>/<project>-<uid>`. The UID in the name already keeps projects of different
@@ -94,21 +111,9 @@ async function namedDirectory(parent: string, name: string, uid: string): Promis
  * The emptied hash folder is removed; anything else in it stays.
  */
 async function adoptHashedContainer(projectsRoot: string, container: string, uid: string, backend: string, state: ExecutionState, progress?: (message: string) => void) {
-  if (await exists(container) || !await exists(projectsRoot)) return;
-  const found: string[] = [];
-  for (const entry of await fs.readdir(projectsRoot)) {
-    if (!/^[0-9a-f]{16}$/.test(entry)) continue;
-    const parent = path.join(projectsRoot, entry), stat = await fs.lstat(parent);
-    if (!stat.isDirectory() || stat.isSymbolicLink()) continue;
-    for (const name of await fs.readdir(parent)) if (name === uid || name.endsWith(`-${uid}`)) found.push(path.join(parent, name));
-  }
-  if (!found.length) return;
-  if (found.length > 1) throw new ToolingError('INVALID_REQUEST', `Multiple workspace folders match ${uid}. Resolve the duplicate folders first.`);
-  const from = found[0];
-  await ordinaryDirectory(from);
-  const manifestPath = path.join(from, '.mainsequence-project.json');
-  if (!await exists(manifestPath)) throw new ToolingError('INVALID_REQUEST', `${from} has no project manifest. Move or remove it before setting up this project.`);
-  const manifest = await readManifest(manifestPath);
+  const from = await hashedContainer(projectsRoot, container, uid);
+  if (!from) return;
+  const manifest = await readManifest(path.join(from, '.mainsequence-project.json'));
   if (manifest.backend !== backend || manifest.projectUid !== uid) throw new ToolingError('INVALID_REQUEST', 'This workspace belongs to another project or backend.');
   const moved = (value: unknown) => typeof value === 'string' && (value === from || value.startsWith(from + path.sep)) ? path.join(container, path.relative(from, value)) : value;
   const updated = { ...manifest, ...(typeof manifest.root === 'string' ? { root: moved(manifest.root) } : {}),
@@ -124,11 +129,12 @@ async function adoptHashedContainer(projectsRoot: string, container: string, uid
   await fs.rmdir(path.dirname(from)).catch(() => {});
 }
 
-/** Stable, independent branch checkouts. No reset, stash, force checkout, deletion or automatic pull. */
-export async function setupOrganizationProject(input: Input, options: Options): Promise<OrganizationProjectWorkspace> {
+/**
+ * The folders a project's setup uses and what is in them, with every check that can refuse it. The plan shows this and
+ * setup carries it out. Only `adopt` writes: it moves a container from the older layout, which the plan reads in place.
+ */
+async function inspectProject(input: Input, options: Options, adopt: boolean) {
   const { session, signal, state } = options;
-  if (input.instructionsFile !== undefined && !['AGENTS.md','CLAUDE.md'].includes(input.instructionsFile)) throw new ToolingError('INVALID_REQUEST','Choose AGENTS.md or CLAUDE.md instructions.');
-
   const backend = requireBackend(input.backend), environmentUid = projectUid(input.environmentUid), uid = projectUid(input.projectUid);
   const env = projectEnvironment({ backend }, options.env);
   // Apply the same environment to nested Git helpers, including context and .env setup.
@@ -157,15 +163,17 @@ export async function setupOrganizationProject(input: Input, options: Options): 
   // instead of treating nested checkouts as already covered by the working directory.
   const projectsRoot = path.join(base, org, 'organization-projects');
   const container = await namedDirectory(projectsRoot, project.name, uid);
-  await adoptHashedContainer(projectsRoot, container, uid, backend, state, host.progress);
-  const root = path.join(container, displayName);
-  const manifestPath = path.join(container, '.mainsequence-project.json');
-  await ordinaryDirectory(container);
+  if (adopt) await adoptHashedContainer(projectsRoot, container, uid, backend, state, host.progress);
+  // Where the container is now: the plan of a project in the older layout reads it there, before setup moves it.
+  const here = await hashedContainer(projectsRoot, container, uid) ?? container;
+  const root = path.join(here, displayName);
+  const manifestPath = path.join(here, '.mainsequence-project.json');
+  await ordinaryDirectory(here);
   let prior: any;
   if (await exists(manifestPath)) {
     prior = await readManifest(manifestPath);
     if (![1, 2].includes(prior.schemaVersion) || prior.backend !== backend || prior.projectUid !== uid || prior.environmentUid !== environmentUid) throw new ToolingError('INVALID_REQUEST', 'This workspace belongs to another project or backend.');
-  } else if (await exists(container) && (await fs.readdir(container)).length) throw new ToolingError('INVALID_REQUEST', 'The workspace folder already contains unmanaged files. Choose another base folder.');
+  } else if (await exists(here) && (await fs.readdir(here)).length) throw new ToolingError('INVALID_REQUEST', 'The workspace folder already contains unmanaged files. Choose another base folder.');
   await ordinaryDirectory(root);
   if (await exists(root) && (await fs.readdir(root)).length && prior?.root !== root) throw new ToolingError('INVALID_REQUEST', 'The named workspace folder already contains files. Resolve the folder collision before retrying.');
 
@@ -182,7 +190,7 @@ export async function setupOrganizationProject(input: Input, options: Options): 
     const canonical = canonicalRepositoryDir(base, org, info.repository.uid, info.repository.code_repository_name);
     await ordinaryDirectory(path.dirname(canonical));
     const sourcePath = await findLocalRepository(base, org, info.repository.uid, info.repository.code_repository_name) ?? canonical;
-    const repositoryFolder = await namedDirectory(path.join(container, 'repositories'), info.repository.code_repository_name, info.repository.uid);
+    const repositoryFolder = await namedDirectory(path.join(here, 'repositories'), info.repository.code_repository_name, info.repository.uid);
     const target = await namedDirectory(repositoryFolder, branch.repository_branch, branch.uid);
     for (const candidate of [sourcePath, target]) {
       await ordinaryDirectory(candidate);
@@ -195,6 +203,38 @@ export async function setupOrganizationProject(input: Input, options: Options): 
     }
     repositories.push({ repositoryUid: info.repository.uid, branchUid: branch.uid, name: info.repository.code_repository_name, branch: branch.repository_branch, path: target, sourcePath });
   }
+  return { backend, environmentUid, uid, env, host, base, project, container, here, root, manifestPath, prior, repositories, run };
+}
+
+/**
+ * `organization-project-setup-plan`: where setup puts the project, by its full path, and what goes there. Reads only.
+ * It names the project's one folder rather than every checkout inside it, and the only folder outside it that setup fills.
+ */
+export async function organizationProjectSetupPlan(input: Input, options: Options): Promise<SetupPlan> {
+  const { project, container, here, prior, repositories, run } = await inspectProject(input, options, false);
+  const lines: string[] = [];
+  for (const row of repositories) {
+    const there = await exists(row.path);
+    const switches = there && await run(row.path, ['symbolic-ref', '--short', 'HEAD']) !== row.branch;
+    lines.push(`${row.name} · ${row.branch}${switches ? ' (switches to this branch)' : prior && !there ? ' (new)' : ''}`);
+  }
+  const facts: SetupPlan['facts'] = [{ label: 'Folder', value: container }, { label: 'Repositories', value: lines.join('\n') }];
+  // Setup also keeps one ordinary copy of each repository, which the project's own clones start from.
+  const missing = new Map<string, string>();
+  for (const row of repositories) if (!await exists(row.sourcePath)) missing.set(row.sourcePath, row.name);
+  if (missing.size) {
+    const all = missing.size === new Set(repositories.map(row => row.sourcePath)).size;
+    facts.push({ label: `A shared copy of ${all ? 'each repository' : [...missing.values()].join(', ')} goes in`, value: path.dirname([...missing.keys()][0]) });
+  }
+  const notes = [prior && 'Your changes in existing folders are kept.', here !== container && `This project moves here from ${here}.`].filter(Boolean);
+  return { title: `Set up ${project.name} locally`, folder: container, facts, ...(notes.length ? { note: notes.join(' ') } : {}) };
+}
+
+/** Stable, independent branch checkouts. No reset, stash, force checkout, deletion or automatic pull. */
+export async function setupOrganizationProject(input: Input, options: Options): Promise<OrganizationProjectWorkspace> {
+  const { session, signal, state } = options;
+  if (input.instructionsFile !== undefined && !['AGENTS.md','CLAUDE.md'].includes(input.instructionsFile)) throw new ToolingError('INVALID_REQUEST','Choose AGENTS.md or CLAUDE.md instructions.');
+  const { backend, environmentUid, uid, env, host, base, project, container, root, manifestPath, prior, repositories, run } = await inspectProject(input, options, true);
   // Phase 1: ensure the ordinary repository exists, without switching existing source checkouts.
   for (const row of repositories) {
     if (!await exists(row.sourcePath)) {
