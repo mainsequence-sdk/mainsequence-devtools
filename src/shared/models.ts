@@ -24,7 +24,21 @@ export type ActionRequest = McpRequest | AgentRequest | OrganizationProjectReque
     /** Only update-sdk and install-skills have a dry-run mode. */
     dryRun?: boolean;
   })
-  | (BackendSelection & { action: 'setup'; repositoryUid: string; branch: string; baseDir: string; install?: boolean });
+  /** `setup-plan` answers with the SetupPlan of the same `setup` request, and changes nothing. */
+  | (BackendSelection & { action: 'setup' | 'setup-plan'; repositoryUid: string; branch: string; baseDir: string; install?: boolean });
+
+/**
+ * What a local setup will do, for the person to confirm. Every host shows the title, the facts in order and the
+ * note as they are, so the same setup reads the same everywhere.
+ */
+export type SetupPlan = {
+  title: string;
+  /** The full path of the folder to open afterwards: the clone, or the project's workspace. */
+  folder: string;
+  /** A folder's `value` is always its full path; its `note` says whether it is there already. */
+  facts: { label: string; value: string; note?: string }[];
+  note?: string;
+};
 
 export type ErrorCode = 'CURRENT_DIRECTORY_UNAVAILABLE' | 'INVALID_REQUEST' | 'NOT_AUTHENTICATED' | 'AUTH_REJECTED' | 'FORBIDDEN' | 'STORE_UNAVAILABLE' | 'KEYRING_LOCKED' | 'STORE_ERROR' | 'PERSISTENCE_FAILED' | 'BACKEND_UNREACHABLE' | 'API_ERROR' | 'MCP_TOOL_ERROR' | 'BROWSER_FAILED' | 'LOGIN_TIMEOUT' | 'INVALID_CALLBACK' | 'PROJECT_NOT_FOUND' | 'INVALID_GIT_CONTEXT' | 'PROJECT_TYPE_REQUIRED' | 'BACKEND_MISMATCH' | 'MISSING_PREREQUISITE' | 'UNSUPPORTED_ACTION' | 'PROJECT_BUSY' | 'PROCESS_FAILED' | 'PROCESS_TIMEOUT' | 'CANCELLED' | 'INTERNAL_ERROR';
 export class ToolingError extends Error {

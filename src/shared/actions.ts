@@ -3,9 +3,9 @@ import { AgentClient, AgentRequest, isAgentAction } from './agents';
 import { ActionRequest, ActionResult, HostServices, ProjectAction, SessionService, SessionStatus, ToolingError } from './models';
 import { MachineSessionService } from './session';
 import { listRepositories, projectContext, resolveBackend, resolveRepository } from './repositories';
-import { DRY_RUN_ACTIONS, projectCapabilities, runProjectAction, setupRepository, withProjectLock } from './projects';
+import { DRY_RUN_ACTIONS, projectCapabilities, repositorySetupPlan, runProjectAction, setupRepository, withProjectLock } from './projects';
 import { OrganizationProjectClient, OrganizationProjectRequest } from './organizationProjects';
-import { setupOrganizationProject } from './organizationProjectWorkspace';
+import { organizationProjectSetupPlan, setupOrganizationProject } from './organizationProjectWorkspace';
 import { bindSessionAccount } from './accountScope';
 import type { ActionData } from './discoveryTypes';
 import { currentDirectory } from './workingDirectory';
@@ -57,9 +57,10 @@ export function createDevTools(options: ConstructorParameters<typeof MachineSess
           if (!await host.openBrowser(url)) throw new ToolingError('BROWSER_FAILED', 'The resource link could not open.');
           data = { url };
         } else if (input.action === 'organization-project-setup') data = await setupOrganizationProject({ ...input, backend }, { host, session: scoped, env, signal: options.signal, state });
+        else if (input.action === 'organization-project-setup-plan') data = await organizationProjectSetupPlan({ ...input, backend }, { host, session: scoped, env, signal: options.signal, state });
         else throw new ToolingError('INVALID_REQUEST', 'Unknown organization project action.');
         if (input.expectedAccount !== undefined) await scoped.status(backend, true);
-        return safeResult({ schemaVersion: 1, action, status: 'success', summary: input.action === 'organization-project-setup' ? 'Project checkouts are prepared on their assigned branches. Open the workspace in your editor and grant access to its repositories.' : 'Projects loaded.', data });
+        return safeResult({ schemaVersion: 1, action, status: 'success', summary: input.action === 'organization-project-setup' ? 'Project checkouts are prepared on their assigned branches. Open the workspace in your editor and grant access to its repositories.' : input.action === 'organization-project-setup-plan' ? 'Nothing was changed. Review the folders before setting the project up.' : 'Projects loaded.', data });
       }
       if (isOnboardingAction(action)) {
         // The person's checklist is not scoped to an environment: it shows before one is chosen.
@@ -107,6 +108,8 @@ export function createDevTools(options: ConstructorParameters<typeof MachineSess
         else if (request.action === 'refresh-token') data = await session.refresh(backend);
         else if (request.action === 'auth-status') data = await session.status(backend, request.check);
         else data = await listRepositories(session, backend);
+      } else if (request.action === 'setup-plan') {
+        data = await repositorySetupPlan(session, { ...request, backend: await resolveBackend(request.backend, undefined, env) });
       } else if (request.action === 'setup') {
         data = await setupRepository(host, session, { ...request, backend: await resolveBackend(request.backend, undefined, env) }, { env, signal: options.signal, state });
       } else if ('root' in request && request.action !== 'insights') {
@@ -123,6 +126,7 @@ export function createDevTools(options: ConstructorParameters<typeof MachineSess
         : action === 'login' ? 'Signed in; the machine session was saved and verified.'
         : action === 'refresh-token' ? 'The saved machine session was renewed.'
         : action === 'logout' ? ((data as any).revoked ? 'The machine session was revoked and removed.' : 'The local machine session was removed; remote revocation was not confirmed.')
+        : action === 'setup-plan' ? 'Nothing was changed. Review the folder before setting the repository up.'
         : action === 'sync' ? 'Dependency files were refreshed. Nothing was committed or pushed: review the changes, then commit and push them yourself.'
         : `${action} completed.`;
       return safeResult({ schemaVersion: 1, action, status: 'success', summary, data });
@@ -163,13 +167,13 @@ export function createDevTools(options: ConstructorParameters<typeof MachineSess
   return { dispatch };
 }
 
-const ACTIONS = new Set(['login', 'logout', 'refresh-token', 'auth-status', 'repositories', 'status', 'resolve', 'setup', 'sync', 'sdk-status', 'update-sdk', 'update-agents', 'install-skills', 'skills-sync', 'install', 'env-cleanup', 'open-folder', 'signed-terminal']);
+const ACTIONS = new Set(['login', 'logout', 'refresh-token', 'auth-status', 'repositories', 'status', 'resolve', 'setup', 'setup-plan', 'sync', 'sdk-status', 'update-sdk', 'update-agents', 'install-skills', 'skills-sync', 'install', 'env-cleanup', 'open-folder', 'signed-terminal']);
 // Removed actions keep a specific answer, so that an older host learns what replaced them.
 const RETIRED_ACTIONS: Record<string, string> = {
   'freeze-env': 'freeze-env was removed: sync now refreshes the lock file, the environment and requirements.txt. Run sync instead.',
 };
 export function validateRequest(request: ActionRequest): void {
-  if (request && ['organization-environments', 'organization-projects', 'organization-project', 'organization-project-link', 'organization-project-setup'].includes(request.action)) {
+  if (request && ['organization-environments', 'organization-projects', 'organization-project', 'organization-project-link', 'organization-project-setup', 'organization-project-setup-plan'].includes(request.action)) {
     if (request.backend !== undefined && typeof request.backend !== 'string') throw new ToolingError('INVALID_REQUEST', 'Backend must be a URL string.');
     return;
   }
@@ -185,13 +189,13 @@ export function validateRequest(request: ActionRequest): void {
   }
   if (request && typeof request.action === 'string' && Object.hasOwn(RETIRED_ACTIONS, request.action)) throw new ToolingError('UNSUPPORTED_ACTION', RETIRED_ACTIONS[request.action]);
   if (!request || !ACTIONS.has(request.action)) throw new ToolingError('INVALID_REQUEST', 'Unknown developer action. Run --help for supported commands.');
-  if (!['login', 'logout', 'refresh-token', 'auth-status', 'repositories', 'setup'].includes(request.action) && !('root' in request)) throw new ToolingError('INVALID_REQUEST', 'A project root is required.');
+  if (!['login', 'logout', 'refresh-token', 'auth-status', 'repositories', 'setup', 'setup-plan'].includes(request.action) && !('root' in request)) throw new ToolingError('INVALID_REQUEST', 'A project root is required.');
   if ('root' in request && (typeof request.root !== 'string' || !request.root.trim() || request.root.includes('\0'))) throw new ToolingError('INVALID_REQUEST', 'A project root is required.');
   if (request.backend !== undefined && typeof request.backend !== 'string') throw new ToolingError('INVALID_REQUEST', 'Backend must be a URL string.');
   if ('projectType' in request && request.projectType && !['python', 'vite_react'].includes(request.projectType)) throw new ToolingError('INVALID_REQUEST', 'Project type must be python or vite_react.');
   // A sync request from an older host may still carry a commit message. Sync ignores it.
   if ('dryRun' in request && request.dryRun && !(DRY_RUN_ACTIONS as readonly string[]).includes(request.action)) throw new ToolingError('INVALID_REQUEST', 'This action has no dry-run mode.');
-  if (request.action === 'setup') {
+  if (request.action === 'setup' || request.action === 'setup-plan') {
     for (const value of [request.repositoryUid, request.branch, request.baseDir]) if (typeof value !== 'string' || !value.trim() || /[\r\n\0]/.test(value)) throw new ToolingError('INVALID_REQUEST', 'Setup requires --uid, --branch, and --base-dir.');
   }
 }

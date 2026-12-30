@@ -3,7 +3,7 @@ export { createNodeHost } from './shared/process';
 export { requireBackend } from './shared/session';
 export { sessionAccount, openCredentialStore } from './shared/machineSession';
 export type { CredentialStore } from './shared/machineSession';
-export type { ActionRequest, ActionResult, ActionCapability, ProjectContext, ProjectType, SessionStatus, SessionService, HostServices, ProcessSpec, ProcessResult, ErrorCode } from './shared/models';
+export type { ActionRequest, ActionResult, ActionCapability, ProjectContext, ProjectType, SessionStatus, SessionService, HostServices, ProcessSpec, ProcessResult, ErrorCode, SetupPlan } from './shared/models';
 export { ToolingError } from './shared/models';
 export type { CredentialStoreFailureReason } from './shared/credentialStoreFailure';
 export { createSharedTransport } from './shared/sharedTransport';

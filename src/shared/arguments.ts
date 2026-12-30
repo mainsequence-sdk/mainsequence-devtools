@@ -15,7 +15,7 @@ ms-devtools mcp-catalog [--refresh] [--backend URL]
 ms-devtools status|resolve [--path ROOT] [--type python|vite_react] [--backend URL]
 ms-devtools sync [--path ROOT]
 ms-devtools sdk-status|update-sdk|update-agents|install-skills|install|env-cleanup [--path ROOT]
-ms-devtools setup --uid UID --branch BRANCH --base-dir DIR [--install] [--backend URL]
+ms-devtools setup|setup-plan --uid UID --branch BRANCH --base-dir DIR [--install] [--backend URL]
 ms-devtools insights [on|off] [--path ROOT]
 
 sync refreshes dependency files with the project SDK. Python: uv.lock, the environment and
@@ -64,7 +64,7 @@ export function parseArguments(argv: string[], cwd?: string): { request?: Action
     : action === 'mcp-catalog' ? [...global, '--refresh']
     : ['login', 'logout', 'refresh-token', 'repositories'].includes(action) ? global
     : action === 'auth-status' ? [...global, '--check']
-    : action === 'setup' ? [...global, '--uid', '--branch', '--base-dir', '--install']
+    : action === 'setup' || action === 'setup-plan' ? [...global, '--uid', '--branch', '--base-dir', '--install']
     : action === 'insights' ? ['--json', '--path']
     : [...global, ...project, ...(['update-sdk', 'install-skills'].includes(action) ? ['--dry-run'] : [])];
   if (Object.keys(flags).some(key => !allowed.includes(key))) throw new ToolingError('INVALID_REQUEST', 'This option does not apply to the selected action.');
@@ -89,7 +89,7 @@ export function parseArguments(argv: string[], cwd?: string): { request?: Action
   } else if (['login', 'logout', 'refresh-token', 'repositories'].includes(action)) request = { action, ...common } as ActionRequest;
   else if (action === 'auth-status') request = { action, ...common, check: Boolean(flags['--check']) };
   else if (action === 'insights') request = { action, ...(mode ? { mode } : {}), root: flags['--path'] as string || cwd || currentDirectory() };
-  else if (action === 'setup') request = { action, ...common, repositoryUid: flags['--uid'] as string, branch: flags['--branch'] as string, baseDir: flags['--base-dir'] as string, install: Boolean(flags['--install']) };
+  else if (action === 'setup' || action === 'setup-plan') request = { action, ...common, repositoryUid: flags['--uid'] as string, branch: flags['--branch'] as string, baseDir: flags['--base-dir'] as string, install: Boolean(flags['--install']) };
   else request = { action, ...common, root: flags['--path'] as string || cwd || currentDirectory(), projectType: flags['--type'] as ProjectType | undefined, dryRun: Boolean(flags['--dry-run']) } as ActionRequest;
   return { request, json: Boolean(flags['--json']) };
 }

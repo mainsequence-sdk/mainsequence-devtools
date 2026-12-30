@@ -1,4 +1,4 @@
-import type { ActionRequest, SessionStatus } from './models';
+import type { ActionRequest, SessionStatus, SetupPlan } from './models';
 import type { PlatformAgent } from './agents';
 import type { EnvironmentSummary } from './environments';
 import type { OrganizationEnvironment, OrganizationProjectPage } from './organizationProjects';
@@ -39,6 +39,8 @@ export type DiscoveryResultMap = {
   'onboarding-check': { checklist: OnboardingChecklist; check: OnboardingCheck | null };
   'onboarding-link': { url: string };
   'insights': InsightsStatus;
+  'setup-plan': SetupPlan;
+  'organization-project-setup-plan': SetupPlan;
 };
 export type ActionData<R extends ActionRequest> = R extends { action: infer A }
   ? A extends keyof DiscoveryResultMap ? DiscoveryResultMap[A] : unknown : unknown;
