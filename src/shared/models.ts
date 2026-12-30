@@ -5,7 +5,10 @@ import type { OrganizationProjectRequest } from './organizationProjects';
 import type { OnboardingRequest } from './onboarding';
 import type { InsightsRequest } from './insights';
 export type ProjectType = 'python' | 'vite_react';
-export type ProjectAction = 'sync' | 'sdk-status' | 'update-sdk' | 'update-agents' | 'install-skills' | 'skills-sync' | 'install' | 'env-cleanup' | 'open-folder' | 'signed-terminal';
+export type ProjectAction = 'sync' | 'sdk-status' | 'update-sdk' | 'update-agents' | 'install-skills' | 'skills-sync' | 'install' | 'env-cleanup' | 'open-folder' | 'signed-terminal'
+  | 'build-docker-env' | 'run-locally';
+/** A resource of the repository's workflow files that the SDK can start on this computer. */
+export type LocalRunResource = { key: string; kind: 'job' | 'fastapi' | 'harness_agent' | 'static_site' };
 /**
  * @deprecated `freeze-env` was removed: `sync` now writes the locked requirements.txt. The request type
  * still names it so existing callers compile; dispatch reports UNSUPPORTED_ACTION.
@@ -23,6 +26,11 @@ export type ActionRequest = McpRequest | AgentRequest | OrganizationProjectReque
     message?: string;
     /** Only update-sdk and install-skills have a dry-run mode. */
     dryRun?: boolean;
+    /**
+     * Only run-locally takes it: the `key` of the resource to start, as run-locally listed it.
+     * Without it, run-locally starts nothing and answers the resources that can be started.
+     */
+    key?: string;
   })
   /** `setup-plan` answers with the SetupPlan of the same `setup` request, and changes nothing. */
   | (BackendSelection & { action: 'setup' | 'setup-plan'; repositoryUid: string; branch: string; baseDir: string; install?: boolean });
@@ -97,7 +105,11 @@ export interface HostServices {
   runProcess(spec: ProcessSpec): Promise<ProcessResult>;
   progress?(message: string): void;
   openFolder?(root: string): Promise<void>;
-  openTerminal?(spec: { root: string; env: NodeJS.ProcessEnv }): Promise<void>;
+  /**
+   * Open a terminal in the project. With `command`, the terminal runs it, as a process with these
+   * arguments and no shell text, and stays open for its output.
+   */
+  openTerminal?(spec: { root: string; env: NodeJS.ProcessEnv; command?: { executable: string; args: string[] } }): Promise<void>;
 }
 /** Authenticated requests expose API results, never the credential pair. */
 export interface SessionService {

@@ -3,7 +3,7 @@ import { AgentClient, AgentRequest, isAgentAction } from './agents';
 import { ActionRequest, ActionResult, HostServices, ProjectAction, SessionService, SessionStatus, ToolingError } from './models';
 import { MachineSessionService } from './session';
 import { listRepositories, projectContext, resolveBackend, resolveRepository } from './repositories';
-import { DRY_RUN_ACTIONS, projectCapabilities, repositorySetupPlan, runProjectAction, setupRepository, withProjectLock } from './projects';
+import { DRY_RUN_ACTIONS, projectCapabilities, repositorySetupPlan, runProjectAction, setupRepository, validateLocalRunKey, withProjectLock } from './projects';
 import { OrganizationProjectClient, OrganizationProjectRequest } from './organizationProjects';
 import { organizationProjectSetupPlan, setupOrganizationProject } from './organizationProjectWorkspace';
 import { bindSessionAccount } from './accountScope';
@@ -118,7 +118,7 @@ export function createDevTools(options: ConstructorParameters<typeof MachineSess
         else if (request.action === 'resolve') data = { project: context, resolution: await resolveRepository(session, context) };
         else {
           const operation = () => runProjectAction(host, session, context, request.action as ProjectAction, { ...request, env, signal: options.signal, state, fetch: options.fetch, allowMcpSkills, allowLegacyProjectCredentials });
-          data = ['sdk-status', 'open-folder', 'signed-terminal'].includes(action) || ('dryRun' in request && request.dryRun)
+          data = ['sdk-status', 'open-folder', 'signed-terminal', 'run-locally'].includes(action) || ('dryRun' in request && request.dryRun)
             ? await operation() : await withProjectLock(context.gitCommonDir, operation);
         }
       }
@@ -128,6 +128,8 @@ export function createDevTools(options: ConstructorParameters<typeof MachineSess
         : action === 'logout' ? ((data as any).revoked ? 'The machine session was revoked and removed.' : 'The local machine session was removed; remote revocation was not confirmed.')
         : action === 'setup-plan' ? 'Nothing was changed. Review the folder before setting the repository up.'
         : action === 'sync' ? 'Dependency files were refreshed. Nothing was committed or pushed: review the changes, then commit and push them yourself.'
+        : action === 'build-docker-env' ? 'The image the platform runs this repository on is on this computer, and .devcontainer/devcontainer.json points at it.'
+        : action === 'run-locally' ? ((data as any)?.terminal ? 'It was started in a terminal. Nothing was created or deployed on the platform.' : 'Nothing was started. These are the resources that can be started on this computer.')
         : `${action} completed.`;
       return safeResult({ schemaVersion: 1, action, status: 'success', summary, data });
     } catch (error) {
@@ -167,7 +169,7 @@ export function createDevTools(options: ConstructorParameters<typeof MachineSess
   return { dispatch };
 }
 
-const ACTIONS = new Set(['login', 'logout', 'refresh-token', 'auth-status', 'repositories', 'status', 'resolve', 'setup', 'setup-plan', 'sync', 'sdk-status', 'update-sdk', 'update-agents', 'install-skills', 'skills-sync', 'install', 'env-cleanup', 'open-folder', 'signed-terminal']);
+const ACTIONS = new Set(['login', 'logout', 'refresh-token', 'auth-status', 'repositories', 'status', 'resolve', 'setup', 'setup-plan', 'sync', 'sdk-status', 'update-sdk', 'update-agents', 'install-skills', 'skills-sync', 'install', 'env-cleanup', 'open-folder', 'signed-terminal', 'build-docker-env', 'run-locally']);
 // Removed actions keep a specific answer, so that an older host learns what replaced them.
 const RETIRED_ACTIONS: Record<string, string> = {
   'freeze-env': 'freeze-env was removed: sync now refreshes the lock file, the environment and requirements.txt. Run sync instead.',
@@ -193,6 +195,10 @@ export function validateRequest(request: ActionRequest): void {
   if ('root' in request && (typeof request.root !== 'string' || !request.root.trim() || request.root.includes('\0'))) throw new ToolingError('INVALID_REQUEST', 'A project root is required.');
   if (request.backend !== undefined && typeof request.backend !== 'string') throw new ToolingError('INVALID_REQUEST', 'Backend must be a URL string.');
   if ('projectType' in request && request.projectType && !['python', 'vite_react'].includes(request.projectType)) throw new ToolingError('INVALID_REQUEST', 'Project type must be python or vite_react.');
+  if ('key' in request && request.key !== undefined) {
+    if (request.action !== 'run-locally') throw new ToolingError('INVALID_REQUEST', 'Only run-locally takes a key.');
+    validateLocalRunKey(request.key);
+  }
   // A sync request from an older host may still carry a commit message. Sync ignores it.
   if ('dryRun' in request && request.dryRun && !(DRY_RUN_ACTIONS as readonly string[]).includes(request.action)) throw new ToolingError('INVALID_REQUEST', 'This action has no dry-run mode.');
   if (request.action === 'setup' || request.action === 'setup-plan') {

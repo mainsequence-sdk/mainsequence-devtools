@@ -6,14 +6,13 @@ Consumers import the package's public API. They implement their native UI,
 process bridge, lifecycle, application-specific credentials and distribution.
 
 The package exports `createProjectOperations`,
-`PROJECT_OPERATION_ACTIONS`, `ProjectOperationRequest`, `ProjectOperationOptions`,
-`validateDockerImage`, `validateDockerPlatform` and `updateDevcontainerJsonc`.
+`PROJECT_OPERATION_ACTIONS`, `ProjectOperationRequest` and `ProjectOperationOptions`.
 
 ```ts
 import { createNodeHost, createProjectOperations } from '@dev-mainsequence/devtools';
 const operations = createProjectOperations({ host: createNodeHost(), signal });
-const preview = await operations.dispatch({
-  action: 'devcontainer-preview', root: projectRoot, image: 'example/app:latest'
+const found = await operations.dispatch({
+  action: 'local-repositories', baseDir: repositoriesFolder, organization: 'Example Org'
 });
 ```
 
@@ -22,12 +21,15 @@ The dispatcher returns the existing `ActionResult` contract and supports:
 - `local-repositories`: read-only canonical directory discovery.
 - `delete-local-preview` / `delete-local`: standalone Git repositories only;
   the confirmation digest is rechecked under the shared repository lock.
-- `docker-preview` / `docker-build`: validated argv, Linux platform selection,
-  cooperative cancellation and bounded execution; no shell interpolation.
-- `devcontainer-preview` / `devcontainer-write`: comment-preserving JSONC edits,
-  preview-bound image/content digest, atomic writes and symlink protection.
 
-Pass a `HostServices` implementation and optional signal/environment. UI
+`docker-preview`, `docker-build`, `devcontainer-preview` and `devcontainer-write` were
+removed. They built an image from the repository's own `Dockerfile`, which the platform
+does not read, and edited the devcontainer file here. The project SDK now does both with
+what the platform answers: use the `build-docker-env` action of `createDevTools`, and
+`run-locally` to start a resource on that image
+([the action table](../README.md#project-actions)).
+
+Pass a `HostServices` implementation and optional signal. UI
 confirmations belong to the consumer; the service enforces validation, locks and
 stale-preview protection independently. Failures after mutation starts report
 partial/uncertain effects. Reusable behavior has no Claude dependency.

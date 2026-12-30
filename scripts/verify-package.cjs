@@ -35,9 +35,8 @@ async function main() {
     }
     await fs.writeFile(path.join(temporary, 'consumer.mjs'), `
 import assert from 'node:assert/strict';
-import { createDevTools, createNodeHost, createProjectOperations, updateDevcontainerJsonc, parseArguments, tokenizeCommand, HELP } from '@dev-mainsequence/devtools';
+import { createDevTools, createNodeHost, createProjectOperations, parseArguments, tokenizeCommand, HELP } from '@dev-mainsequence/devtools';
 assert.equal(typeof createProjectOperations, 'function');
-assert.match(updateDevcontainerJsonc('{}', 'example:latest'), /example:latest/);
 assert.match(HELP, /^MainSequence developer tooling/);
 assert.deepEqual(tokenizeCommand('status --path "a folder"'), ['status', '--path', 'a folder']);
 assert.equal(parseArguments(['status', '--path', '/a project'], '/cwd').request.root, '/a project');

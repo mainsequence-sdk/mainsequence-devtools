@@ -71,7 +71,9 @@ if (args.includes('--help')) {
   const usage = [
     releaseSync ? 'code-repository sync [message] [--path <root>] [-m <message>] [--dry-run]' : 'code-repository sync [--path <root>]',
     'application sdk-status [--path <root>] [--json]', 'application update-sdk [--path <root>] [--dry-run]',
-    'code-repository update-sdk [--path <root>] [--dry-run]', 'code-repository update [--path <root>]', 'skills install [--path <root>] [--dry-run]'];
+    'code-repository update-sdk [--path <root>] [--dry-run]', 'code-repository update [--path <root>]', 'skills install [--path <root>] [--dry-run]',
+    // Only the Python SDK has them. FIXTURE_NO_LIST stands for an SDK from before run-locally --list.
+    ...(python ? ['code-repository build-docker-env [--path <root>]', process.env.FIXTURE_NO_LIST ? 'code-repository run-locally KEY [--path <root>]' : 'code-repository run-locally [KEY] [--list] [--path <root>]'] : [])];
   // Python prints the selected command's help; the Node CLI prints one usage text for every command.
   const command = args.slice(0, 2).join(' ') + ' ';
   console.log((python ? usage.filter(line => line.startsWith(command)) : usage).join('\\n'));
@@ -85,6 +87,12 @@ if (args[0] === 'code-repository' && args[1] === 'sync' && !releaseSync) {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ${syncDelayMs});
   for (const file of python ? ['uv.lock', 'requirements.txt'] : ['package-lock.json']) fs.writeFileSync(file, 'refreshed by the fixture sync\\n');
 }
+if (args[0] === 'code-repository' && args[1] === 'run-locally' && args.includes('--list')) {
+  // Like the SDK: nothing but key<TAB>kind lines on the output.
+  process.stdout.write(process.env.FIXTURE_LIST ?? 'daily-prices\\tjob\\nprices-api\\tfastapi\\ndesk agent\\tharness_agent\\ndocs-site\\tstatic_site\\n');
+  process.exit(0);
+}
+if (args[0] === 'code-repository' && args[1] === 'build-docker-env') fs.mkdirSync('.devcontainer', { recursive: true }), fs.writeFileSync('.devcontainer/devcontainer.json', '{"image":"written by the fixture SDK"}\\n');
 console.log('fixture-access-1 fixture-refresh-1 fixture-leak');
 if (process.env.FIXTURE_FAIL) process.exit(7);
 if (process.env.FIXTURE_SLOW) setTimeout(()=>{}, 10000);
